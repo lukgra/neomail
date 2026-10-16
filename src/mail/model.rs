@@ -2,19 +2,34 @@
 
 use base64::Engine;
 
+use super::error::MailError;
+
 /// Requests sent from the UI to the IMAP worker.
 pub enum Command {
     ListFolders,
-    FetchHeaders(String),
-    FetchMail { folder: String, uid: u32 },
+    /// `page` 0 is the newest batch; higher pages go further back.
+    FetchHeaders {
+        folder: String,
+        page: u32,
+    },
+    FetchMail {
+        folder: String,
+        uid: u32,
+    },
 }
 
 /// Results sent from the IMAP worker back to the UI.
 pub enum Event {
     Folders(Vec<Folder>),
-    Headers(String, Vec<Header>),
+    Headers {
+        folder: String,
+        page: u32,
+        headers: Vec<Header>,
+        /// Whether older messages exist beyond this page.
+        has_more: bool,
+    },
     Mail(Box<Mail>),
-    Error(String),
+    Error(MailError),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -36,6 +51,12 @@ pub struct Folder {
     pub role: Role,
     pub depth: usize,
     pub unseen: Option<u32>,
+}
+
+/// One batch of headers, newest first.
+pub struct HeaderPage {
+    pub headers: Vec<Header>,
+    pub has_more: bool,
 }
 
 pub struct Header {
