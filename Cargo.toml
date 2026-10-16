@@ -9,6 +9,7 @@ description = "A terminal IMAP email client"
 anyhow = "1.0.104"
 async-imap = { version = "0.10", default-features = false, features = ["runtime-tokio"] }
 base64 = "0.22"
+crossterm = { version = "0.28", features = ["event-stream"] }
 directories = "5"
 futures = "0.3.34"
 html2text = { version = "0.14", features = ["css"] }
@@ -17,6 +18,7 @@ mail-parser = "0.9"
 open = "5"
 ratatui = "0.29"
 ratatui-image = "5"
+thiserror = "2"
 tokio = { version = "1.53.3", features = ["full"] }
 tokio-rustls = "0.26"
 webpki-roots = "0.26"

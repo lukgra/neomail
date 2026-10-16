@@ -1,14 +1,14 @@
 //! Fetching and parsing message headers and bodies.
 
-use anyhow::{Context, Result};
 use async_imap::types::Flag;
 use futures::TryStreamExt;
 use mail_parser::{Address, DateTime, MessageParser, MimeHeaders};
 
 use super::client::Session;
-use super::model::{Attachment, Header, Mail};
+use super::error::{MailError, Result};
+use super::model::{Attachment, Header, HeaderPage, Mail};
 
-/// How many of the newest messages to list per folder.
+/// Messages fetched per page.
 const HEADER_PAGE: u32 = 50;
 
 fn fmt_date(d: Option<&DateTime>) -> String {
@@ -43,14 +43,19 @@ fn first_name(a: Option<&Address>) -> String {
         .to_owned()
 }
 
-pub async fn fetch_headers(s: &mut Session, folder: &str) -> Result<Vec<Header>> {
+pub async fn fetch_headers(s: &mut Session, folder: &str, page: u32) -> Result<HeaderPage> {
     let mb = s.select(folder).await?;
-    if mb.exists == 0 {
-        return Ok(vec![]);
+    let skipped = page.saturating_mul(HEADER_PAGE);
+    if skipped >= mb.exists {
+        return Ok(HeaderPage {
+            headers: vec![],
+            has_more: false,
+        });
     }
-    let start = mb.exists.saturating_sub(HEADER_PAGE - 1).max(1);
+    let end = mb.exists - skipped;
+    let start = end.saturating_sub(HEADER_PAGE - 1).max(1);
     let fetches: Vec<_> = s
-        .fetch(format!("{start}:*"), "(UID FLAGS BODY.PEEK[HEADER])")
+        .fetch(format!("{start}:{end}"), "(UID FLAGS BODY.PEEK[HEADER])")
         .await?
         .try_collect()
         .await?;
@@ -73,7 +78,10 @@ pub async fn fetch_headers(s: &mut Session, folder: &str) -> Result<Vec<Header>>
             date: fmt_date(msg.date()),
         });
     }
-    Ok(out)
+    Ok(HeaderPage {
+        headers: out,
+        has_more: start > 1,
+    })
 }
 
 pub async fn fetch_mail(s: &mut Session, folder: &str, uid: u32) -> Result<Mail> {
@@ -87,10 +95,10 @@ pub async fn fetch_mail(s: &mut Session, folder: &str, uid: u32) -> Result<Mail>
     let raw = fetches
         .first()
         .and_then(|f| f.body())
-        .context("empty response")?;
+        .ok_or(MailError::EmptyResponse)?;
     let msg = MessageParser::default()
         .parse(raw)
-        .context("could not parse message")?;
+        .ok_or(MailError::Parse)?;
 
     // Only use a real HTML part; otherwise fall back to plain text.
     let html = (msg.html_body_count() > 0 && msg.html_part(0).is_some_and(|p| p.is_text_html()))

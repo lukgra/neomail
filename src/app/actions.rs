@@ -12,8 +12,14 @@ impl App {
         };
         self.loaded = Some(f.name.clone());
         self.status = format!("loading {}...", f.label);
-        self.outbox.push(Command::FetchHeaders(f.name.clone()));
+        self.outbox.push(Command::FetchHeaders {
+            folder: f.name.clone(),
+            page: 0,
+        });
         self.headers.clear();
+        self.has_more = false;
+        self.loading_more = false;
+        self.pages_loaded = 0;
         self.list.select(None);
         self.mode = Mode::List;
     }
@@ -21,9 +27,25 @@ impl App {
     pub(super) fn refresh(&mut self) {
         self.status = "refreshing...".into();
         self.outbox.push(Command::ListFolders);
-        if let Some(n) = self.loaded.clone() {
-            self.outbox.push(Command::FetchHeaders(n));
+        if let Some(folder) = self.loaded.clone() {
+            self.outbox.push(Command::FetchHeaders { folder, page: 0 });
         }
+    }
+
+    /// Requests the next page of older messages, if there is one and none is in flight.
+    pub(super) fn load_more(&mut self) {
+        if !self.has_more || self.loading_more {
+            return;
+        }
+        let Some(folder) = self.loaded.clone() else {
+            return;
+        };
+        self.loading_more = true;
+        self.status = "loading more...".into();
+        self.outbox.push(Command::FetchHeaders {
+            folder,
+            page: self.pages_loaded,
+        });
     }
 
     pub(super) fn open_selected_mail(&mut self) {

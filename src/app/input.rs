@@ -41,7 +41,16 @@ impl App {
             KeyCode::Tab | KeyCode::Char('h') | KeyCode::Left | KeyCode::Esc => {
                 self.mode = Mode::Folders;
             }
-            c if is_down(c) => self.list.select_next(),
+            c if is_down(c) => {
+                let at_end = self
+                    .list
+                    .selected()
+                    .is_some_and(|i| i + 1 >= self.headers.len());
+                if at_end {
+                    self.load_more();
+                }
+                self.list.select_next();
+            }
             c if is_up(c) => self.list.select_previous(),
             KeyCode::Char('r') => self.refresh(),
             KeyCode::Enter => self.open_selected_mail(),

@@ -29,8 +29,9 @@ src/
   config.rs      environment configuration
   mail/          IMAP layer (runs in a background task)
     client.rs      TLS connect + login
+    error.rs       MailError (thiserror)
     folders.rs     folder listing, UTF-7 decoding, roles
-    messages.rs    header/body fetching and parsing
+    messages.rs    paged header / body fetching and parsing
     worker.rs      command/event loop, channel handle
     model.rs       Command / Event and data types
   app/           UI state and behaviour (no drawing)

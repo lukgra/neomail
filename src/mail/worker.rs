@@ -3,6 +3,7 @@
 use tokio::sync::mpsc;
 
 use super::client::{Session, connect};
+use super::error::Result;
 use super::folders::list_folders;
 use super::messages::{fetch_headers, fetch_mail};
 use super::model::{Command, Event};
@@ -28,14 +29,12 @@ async fn run(config: Config, mut rx: mpsc::Receiver<Command>, tx: mpsc::Sender<E
     let mut session = match connect(&config).await {
         Ok(s) => s,
         Err(e) => {
-            let _ = tx.send(Event::Error(format!("connect failed: {e}"))).await;
+            let _ = tx.send(Event::Error(e)).await;
             return;
         }
     };
     while let Some(cmd) = rx.recv().await {
-        let evt = handle(&mut session, cmd)
-            .await
-            .unwrap_or_else(|e| Event::Error(e.to_string()));
+        let evt = handle(&mut session, cmd).await.unwrap_or_else(Event::Error);
         if tx.send(evt).await.is_err() {
             break; // UI is gone
         }
@@ -43,12 +42,17 @@ async fn run(config: Config, mut rx: mpsc::Receiver<Command>, tx: mpsc::Sender<E
     let _ = session.logout().await;
 }
 
-async fn handle(session: &mut Session, cmd: Command) -> anyhow::Result<Event> {
+async fn handle(session: &mut Session, cmd: Command) -> Result<Event> {
     Ok(match cmd {
         Command::ListFolders => Event::Folders(list_folders(session).await?),
-        Command::FetchHeaders(folder) => {
-            let headers = fetch_headers(session, &folder).await?;
-            Event::Headers(folder, headers)
+        Command::FetchHeaders { folder, page } => {
+            let p = fetch_headers(session, &folder, page).await?;
+            Event::Headers {
+                folder,
+                page,
+                headers: p.headers,
+                has_more: p.has_more,
+            }
         }
         Command::FetchMail { folder, uid } => {
             Event::Mail(Box::new(fetch_mail(session, &folder, uid).await?))

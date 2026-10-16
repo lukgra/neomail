@@ -1,11 +1,11 @@
 //! Folder listing, name decoding and special-use detection.
 
-use anyhow::Result;
 use async_imap::types::NameAttribute;
 use base64::Engine;
 use futures::TryStreamExt;
 
 use super::client::Session;
+use super::error::Result;
 use super::model::{Folder, Role};
 
 /// IMAP folder names use "modified UTF-7" (e.g. "&AUI-" = "ł"). Decode for display.

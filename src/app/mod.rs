@@ -4,12 +4,11 @@ mod actions;
 mod input;
 mod temp_files;
 
-use std::time::Duration;
-
 use anyhow::Result;
+use futures::StreamExt;
 use ratatui::{
     DefaultTerminal,
-    crossterm::event::{self, Event as TermEvent, KeyEventKind},
+    crossterm::event::{Event as TermEvent, EventStream, KeyEventKind},
     widgets::ListState,
 };
 use ratatui_image::{picker::Picker, protocol::StatefulProtocol};
@@ -17,8 +16,6 @@ use ratatui_image::{picker::Picker, protocol::StatefulProtocol};
 use crate::mail::{self, Command, Event, Folder, Header, Mail, Role};
 use crate::ui::{self, body::Rendered};
 use temp_files::TempFiles;
-
-const TICK: Duration = Duration::from_millis(50);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -47,6 +44,10 @@ pub struct App {
     pub loaded: Option<String>,
     pub headers: Vec<Header>,
     pub list: ListState,
+    /// Whether older messages exist on the server beyond `headers`.
+    has_more: bool,
+    pages_loaded: u32,
+    loading_more: bool,
 
     pub mail: Option<Mail>,
     pub rendered: Option<CachedRender>,
@@ -74,6 +75,9 @@ impl App {
             loaded: None,
             headers: vec![],
             list: ListState::default(),
+            has_more: false,
+            pages_loaded: 0,
+            loading_more: false,
             mail: None,
             rendered: None,
             scroll: 0,
@@ -103,17 +107,46 @@ impl App {
     fn on_event(&mut self, e: Event) {
         match e {
             Event::Folders(fs) => self.on_folders(fs),
-            Event::Headers(folder, headers) => {
+            Event::Headers {
+                folder,
+                page,
+                headers,
+                has_more,
+            } => {
                 if self.loaded.as_deref() != Some(folder.as_str()) {
                     return; // user already moved to another folder
                 }
-                self.status = format!("{} messages", headers.len());
-                self.list.select((!headers.is_empty()).then_some(0));
-                self.headers = headers;
+                self.on_headers(page, headers, has_more);
             }
             Event::Mail(m) => self.on_mail(*m),
-            Event::Error(e) => self.status = format!("error: {e}"),
+            Event::Error(e) => {
+                self.loading_more = false;
+                self.status = if e.is_fatal() {
+                    e.to_string()
+                } else {
+                    format!("error: {e}")
+                };
+            }
         }
+    }
+
+    fn on_headers(&mut self, page: u32, headers: Vec<Header>, has_more: bool) {
+        self.loading_more = false;
+        self.has_more = has_more;
+        self.pages_loaded = page + 1;
+        if page == 0 {
+            self.list.select((!headers.is_empty()).then_some(0));
+            self.headers = headers;
+        } else {
+            // Sequence numbers shift when mail arrives, so pages can overlap.
+            for h in headers {
+                if !self.headers.iter().any(|x| x.uid == h.uid) {
+                    self.headers.push(h);
+                }
+            }
+        }
+        let more = if self.has_more { "+" } else { "" };
+        self.status = format!("{}{more} messages", self.headers.len());
     }
 
     fn on_folders(&mut self, folders: Vec<Folder>) {
@@ -162,11 +195,9 @@ impl App {
 
 pub async fn run(mut term: DefaultTerminal, picker: Picker, mut mail: mail::Handle) -> Result<()> {
     let mut app = App::new(picker);
+    let mut input = EventStream::new();
 
     while !app.quit {
-        while let Ok(e) = mail.events.try_recv() {
-            app.on_event(e);
-        }
         for c in app.outbox.drain(..) {
             // A closed channel means the worker stopped (e.g. connect failed);
             // its error is already in the status line, so just drop the command.
@@ -174,13 +205,20 @@ pub async fn run(mut term: DefaultTerminal, picker: Picker, mut mail: mail::Hand
         }
         term.draw(|f| ui::draw(&mut app, f))?;
 
-        if !event::poll(TICK)? {
-            continue;
-        }
-        if let TermEvent::Key(k) = event::read()?
-            && k.kind == KeyEventKind::Press
-        {
-            app.handle_key(k);
+        // Sleep until either the user or the worker has something for us.
+        tokio::select! {
+            Some(e) = mail.events.recv() => {
+                app.on_event(e);
+                while let Ok(e) = mail.events.try_recv() {
+                    app.on_event(e);
+                }
+            }
+            ev = input.next() => match ev {
+                Some(Ok(TermEvent::Key(k))) if k.kind == KeyEventKind::Press => app.handle_key(k),
+                Some(Ok(_)) => {} // resize etc.: just redraw
+                Some(Err(e)) => return Err(e.into()),
+                None => break,
+            },
         }
     }
     Ok(())
