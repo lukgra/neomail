@@ -1,0 +1,3 @@
+[env]
+IMAP_HOST = "wn21.webd.pl"
+# Put IMAP_USER / IMAP_PASS in mise.local.toml (git-ignored), not here.

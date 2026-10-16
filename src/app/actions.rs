@@ -1,0 +1,184 @@
+//! State-changing operations triggered by key handling.
+
+use std::path::{Path, PathBuf};
+
+use super::{App, Mode};
+use crate::mail::Command;
+
+impl App {
+    pub(super) fn open_folder(&mut self, idx: usize) {
+        let Some(f) = self.folders.get(idx) else {
+            return;
+        };
+        self.loaded = Some(f.name.clone());
+        self.status = format!("loading {}...", f.label);
+        self.outbox.push(Command::FetchHeaders(f.name.clone()));
+        self.headers.clear();
+        self.list.select(None);
+        self.mode = Mode::List;
+    }
+
+    pub(super) fn refresh(&mut self) {
+        self.status = "refreshing...".into();
+        self.outbox.push(Command::ListFolders);
+        if let Some(n) = self.loaded.clone() {
+            self.outbox.push(Command::FetchHeaders(n));
+        }
+    }
+
+    pub(super) fn open_selected_mail(&mut self) {
+        let (Some(folder), Some(h)) = (
+            self.loaded.clone(),
+            self.list.selected().and_then(|i| self.headers.get(i)),
+        ) else {
+            return;
+        };
+        let uid = h.uid;
+        self.status = "loading...".into();
+        self.outbox.push(Command::FetchMail { folder, uid });
+    }
+
+    pub(super) fn close_mail(&mut self) {
+        // Drop the body: nothing is kept in memory.
+        self.mail = None;
+        self.rendered = None;
+        self.mode = Mode::List;
+    }
+
+    pub(super) fn open_popup(&mut self, mode: Mode, len: usize) {
+        if len == 0 {
+            self.status = "nothing to show".into();
+            return;
+        }
+        self.popup.select(Some(0));
+        self.mode = mode;
+    }
+
+    pub(super) fn open_selected_link(&mut self) {
+        let url = self
+            .popup
+            .selected()
+            .and_then(|i| self.links().get(i).cloned());
+        if let Some(url) = url {
+            self.status = match open::that(&url) {
+                Ok(()) => format!("opened {url}"),
+                Err(e) => format!("open failed: {e}"),
+            };
+        }
+        self.mode = Mode::Read;
+    }
+
+    fn image_indices(&self) -> Vec<usize> {
+        self.mail
+            .as_ref()
+            .map(|m| {
+                m.attachments
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, a)| a.is_image())
+                    .map(|(i, _)| i)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Shows the image `step` positions away from the current one (0 = current).
+    pub(super) fn load_image(&mut self, step: isize) {
+        let idxs = self.image_indices();
+        if idxs.is_empty() {
+            self.status = "no images in this message".into();
+            self.mode = Mode::Read;
+            return;
+        }
+        let pos = idxs.iter().position(|&i| i == self.image_idx).unwrap_or(0) as isize;
+        let next = idxs[(pos + step).rem_euclid(idxs.len() as isize) as usize];
+        self.image_idx = next;
+        let Some(mail) = &self.mail else { return };
+        match image::load_from_memory(&mail.attachments[next].data) {
+            Ok(img) => {
+                self.image = Some(self.picker.new_resize_protocol(img));
+                self.mode = Mode::Image;
+            }
+            Err(e) => {
+                self.status = format!("cannot decode image: {e}");
+                self.mode = Mode::Read;
+            }
+        }
+    }
+
+    pub(super) fn save_attachment(&mut self, idx: usize) {
+        let Some(a) = self.mail.as_ref().and_then(|m| m.attachments.get(idx)) else {
+            return;
+        };
+        let dir = directories::UserDirs::new()
+            .and_then(|d| d.download_dir().map(Path::to_path_buf))
+            .unwrap_or_else(|| PathBuf::from("."));
+        let path = unique_path(&dir, &sanitize_filename(&a.name));
+        self.status = match std::fs::write(&path, &a.data) {
+            Ok(()) => format!("saved {}", path.display()),
+            Err(e) => format!("save failed: {e}"),
+        };
+    }
+
+    pub(super) fn open_in_browser(&mut self) {
+        let Some(m) = &self.mail else { return };
+        let (body, ext) = match m.html_for_browser() {
+            Some(h) => (h, "html"),
+            None => (m.text.clone().unwrap_or_default(), "txt"),
+        };
+        let path =
+            std::env::temp_dir().join(format!("neomail-{}-{}.{ext}", std::process::id(), m.uid));
+        self.status = match std::fs::write(&path, body).and_then(|()| open::that(&path)) {
+            Ok(()) => "opened in browser (temp file removed on quit)".into(),
+            Err(e) => format!("open failed: {e}"),
+        };
+        self.temp_files.track(path);
+    }
+}
+
+/// Replaces path separators and control characters so an attacker-controlled
+/// attachment name can't escape the download directory.
+fn sanitize_filename(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            if matches!(c, '/' | '\\') || c.is_control() {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
+/// `dir/name`, or `dir/N-name` with the smallest free N if it already exists.
+fn unique_path(dir: &Path, name: &str) -> PathBuf {
+    let mut path = dir.join(name);
+    let mut n = 1;
+    while path.exists() {
+        path = dir.join(format!("{n}-{name}"));
+        n += 1;
+    }
+    path
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitizes_hostile_names() {
+        assert_eq!(sanitize_filename("../../etc/passwd"), ".._.._etc_passwd");
+        assert_eq!(sanitize_filename("a\\b\nc"), "a_b_c");
+        assert_eq!(sanitize_filename("report.pdf"), "report.pdf");
+    }
+
+    #[test]
+    fn picks_free_name() {
+        let dir = std::env::temp_dir().join(format!("neomail-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), "").unwrap();
+        assert_eq!(unique_path(&dir, "a.txt"), dir.join("1-a.txt"));
+        assert_eq!(unique_path(&dir, "b.txt"), dir.join("b.txt"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
