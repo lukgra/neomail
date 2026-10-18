@@ -6,8 +6,8 @@ use ratatui::{
     widgets::{Block, Paragraph},
 };
 
-use super::body;
 use crate::app::{App, CachedRender};
+use crate::ui::body;
 
 const HEADER_HEIGHT: u16 = 6;
 

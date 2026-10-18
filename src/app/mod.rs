@@ -13,9 +13,9 @@ use ratatui::{
 };
 use ratatui_image::{picker::Picker, protocol::StatefulProtocol};
 
+use crate::app::temp_files::TempFiles;
 use crate::mail::{self, Command, Event, Folder, Header, Mail, Role};
 use crate::ui::{self, body::Rendered};
-use temp_files::TempFiles;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {

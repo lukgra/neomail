@@ -2,7 +2,7 @@
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
-use super::{App, Mode};
+use crate::app::{App, Mode};
 
 /// Lines moved by page up/down in the reader.
 const PAGE: u16 = 15;

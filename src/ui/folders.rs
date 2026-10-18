@@ -6,20 +6,21 @@ use ratatui::{
     widgets::{Block, List, ListItem},
 };
 
-use super::pane_styles;
 use crate::app::{App, Mode};
+use crate::mail::Folder;
+use crate::ui;
 
 pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
     let width = area.width.saturating_sub(2) as usize;
     let items: Vec<ListItem> = app.folders.iter().map(|fo| item(fo, width)).collect();
-    let (border, highlight) = pane_styles(app.mode == Mode::Folders);
+    let (border, highlight) = ui::pane_styles(app.mode == Mode::Folders);
     let list = List::new(items)
         .block(Block::bordered().title("Folders").border_style(border))
         .highlight_style(highlight);
     f.render_stateful_widget(list, area, &mut app.folder_state);
 }
 
-fn item(fo: &crate::mail::Folder, width: usize) -> ListItem<'static> {
+fn item(fo: &Folder, width: usize) -> ListItem<'static> {
     let count = match fo.unseen {
         Some(n) if n > 0 => n.to_string(),
         _ => String::new(),
