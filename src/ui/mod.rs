@@ -22,7 +22,7 @@ const MIN_LIST_WIDTH: u16 = 20;
 pub fn draw(app: &mut App, f: &mut Frame) {
     let [main, bar] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(f.area());
     match app.mode {
-        Mode::Folders | Mode::List => {
+        Mode::Folders | Mode::List | Mode::Accounts => {
             let [side, rest] = Layout::horizontal([
                 Constraint::Length(SIDEBAR_WIDTH),
                 Constraint::Min(MIN_LIST_WIDTH),
@@ -30,6 +30,9 @@ pub fn draw(app: &mut App, f: &mut Frame) {
             .areas(main);
             folders::draw(app, f, side);
             messages::draw(app, f, rest);
+            if app.mode == Mode::Accounts {
+                popups::draw_accounts(app, f, main);
+            }
         }
         Mode::Image => image::draw(app, f, main),
         Mode::Read | Mode::Links | Mode::Attachments => {
@@ -56,8 +59,11 @@ pub fn draw(app: &mut App, f: &mut Frame) {
 
 fn help_text(mode: Mode) -> &'static str {
     match mode {
-        Mode::Folders => "j/k move  Enter open folder  Tab messages  r refresh  q quit",
-        Mode::List => "j/k move  Enter read  Tab/h folders  r refresh  q quit",
+        Mode::Folders => "j/k move  Enter open folder  Tab messages  A accounts  r refresh  q quit",
+        Mode::List => {
+            "j/k move  Enter read  s sort  S reverse  u unread  Tab/h folders  A accounts  r refresh  q quit"
+        }
+        Mode::Accounts => "j/k move  Enter switch account  q close",
         Mode::Read => {
             "j/k scroll  space/b page  l links  a attachments  i images  o browser  q back"
         }

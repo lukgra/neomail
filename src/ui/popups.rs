@@ -35,6 +35,19 @@ fn draw_list(
     f.render_stateful_widget(list, a, state);
 }
 
+pub fn draw_accounts(app: &mut App, f: &mut Frame, area: Rect) {
+    let items = app
+        .accounts
+        .iter()
+        .enumerate()
+        .map(|(i, a)| {
+            let marker = if i == app.active { "*" } else { " " };
+            ListItem::new(format!("{marker} {}  ({})", a.name, a.username))
+        })
+        .collect();
+    draw_list(f, area, "Accounts", items, &mut app.popup);
+}
+
 pub fn draw_links(app: &mut App, f: &mut Frame, area: Rect) {
     let items = app
         .links()

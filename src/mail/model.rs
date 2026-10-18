@@ -5,6 +5,7 @@ use base64::Engine;
 use crate::mail::error::MailError;
 
 /// Requests sent from the UI to the IMAP worker.
+#[derive(Clone)]
 pub enum Command {
     ListFolders,
     /// `page` 0 is the newest batch; higher pages go further back.
@@ -66,6 +67,8 @@ pub struct Header {
     pub to: String,
     pub subject: String,
     pub date: String,
+    /// Seconds since the Unix epoch from the `Date` header; 0 when missing or unparsable.
+    pub timestamp: i64,
 }
 
 pub struct Attachment {

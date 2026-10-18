@@ -1,5 +1,0 @@
-[env]
-IMAP_HOST = "wn21.webd.pl"
-IMAP_USER = "lgralak@pumanta.pl"
-IMAP_PASS = "Lukasz135185792"
-# Put IMAP_USER / IMAP_PASS in mise.local.toml (git-ignored), not here.

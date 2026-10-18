@@ -15,7 +15,11 @@ pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
     let items: Vec<ListItem> = app.folders.iter().map(|fo| item(fo, width)).collect();
     let (border, highlight) = ui::pane_styles(app.mode == Mode::Folders);
     let list = List::new(items)
-        .block(Block::bordered().title("Folders").border_style(border))
+        .block(
+            Block::bordered()
+                .title(app.account().name.clone())
+                .border_style(border),
+        )
         .highlight_style(highlight);
     f.render_stateful_widget(list, area, &mut app.folder_state);
 }
