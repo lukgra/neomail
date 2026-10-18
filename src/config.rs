@@ -1,68 +1,88 @@
-//! Runtime configuration, read from the environment.
+//! The on-disk configuration file (accounts only; no secrets).
 
-use std::fmt;
+use std::path::PathBuf;
 
 use anyhow::{Context, Result};
+use directories::ProjectDirs;
+use serde::{Deserialize, Serialize};
 
-const DEFAULT_IMAP_PORT: u16 = 993;
+use crate::account::Account;
+use crate::display::ViewOptions;
 
-#[derive(Clone)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Config {
-    pub host: String,
-    pub port: u16,
-    pub user: String,
-    pub pass: String,
+    /// Name of the account opened on start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
+    /// Default list sorting/filtering; can be changed while running.
+    #[serde(default)]
+    pub display: ViewOptions,
+    #[serde(default, rename = "account")]
+    pub accounts: Vec<Account>,
 }
 
 impl Config {
-    /// Reads `IMAP_HOST`, `IMAP_USER`, `IMAP_PASS` and optionally `IMAP_PORT` (default 993).
-    pub fn from_env() -> Result<Self> {
-        let port = match std::env::var("IMAP_PORT") {
-            Ok(p) if !p.is_empty() => p.parse().context("IMAP_PORT is not a valid port")?,
-            _ => DEFAULT_IMAP_PORT,
-        };
-        Ok(Self {
-            host: required("IMAP_HOST")?,
-            port,
-            user: required("IMAP_USER")?,
-            pass: required("IMAP_PASS")?,
-        })
+    pub fn find(&self, name: &str) -> Option<&Account> {
+        self.accounts.iter().find(|a| a.name == name)
+    }
+
+    /// Index of the account to open on start.
+    pub fn default_index(&self) -> usize {
+        self.default
+            .as_deref()
+            .and_then(|d| self.accounts.iter().position(|a| a.name == d))
+            .unwrap_or(0)
+    }
+
+    pub fn add(&mut self, account: Account) -> Result<()> {
+        anyhow::ensure!(
+            self.find(&account.name).is_none(),
+            "an account named '{}' already exists",
+            account.name
+        );
+        if self.accounts.is_empty() {
+            self.default = Some(account.name.clone());
+        }
+        self.accounts.push(account);
+        Ok(())
+    }
+
+    pub fn remove(&mut self, name: &str) -> Result<Account> {
+        let idx = self
+            .accounts
+            .iter()
+            .position(|a| a.name == name)
+            .with_context(|| format!("no account named '{name}'"))?;
+        let removed = self.accounts.remove(idx);
+        if self.default.as_deref() == Some(name) {
+            self.default = self.accounts.first().map(|a| a.name.clone());
+        }
+        Ok(removed)
     }
 }
 
-fn required(name: &str) -> Result<String> {
-    match std::env::var(name) {
-        Ok(v) if !v.is_empty() => Ok(v),
-        _ => anyhow::bail!("environment variable {name} is not set"),
+pub fn path() -> Result<PathBuf> {
+    let dirs = ProjectDirs::from("", "", "neomail").context("cannot determine config directory")?;
+    Ok(dirs.config_dir().join("config.toml"))
+}
+
+pub fn load() -> Result<Config> {
+    let path = path()?;
+    match std::fs::read_to_string(&path) {
+        Ok(text) => toml::from_str(&text).with_context(|| format!("invalid {}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
+        Err(e) => Err(e).with_context(|| format!("cannot read {}", path.display())),
     }
 }
 
-// Hand-written so the password can never end up in logs or panic messages.
-impl fmt::Debug for Config {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Config")
-            .field("host", &self.host)
-            .field("port", &self.port)
-            .field("user", &self.user)
-            .field("pass", &"<redacted>")
-            .finish()
+pub fn save(config: &Config) -> Result<()> {
+    let path = path()?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::config::Config;
-
-    #[test]
-    fn debug_output_hides_password() {
-        let cfg = Config {
-            host: "imap.example.com".into(),
-            port: 993,
-            user: "me".into(),
-            pass: "hunter2".into(),
-        };
-        let shown = format!("{cfg:?}");
-        assert!(!shown.contains("hunter2"));
-        assert!(shown.contains("redacted"));
-    }
+    // Write to a temp file and rename so a crash can't leave a half-written config.
+    let tmp = path.with_extension("toml.tmp");
+    std::fs::write(&tmp, toml::to_string_pretty(config)?)?;
+    std::fs::rename(&tmp, &path)?;
+    Ok(())
 }

@@ -11,13 +11,15 @@ use crate::ui;
 
 pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
     let outgoing = matches!(app.loaded_role(), Role::Sent | Role::Drafts);
-    let title = app
+    let folder = app
         .loaded_folder()
         .map_or_else(|| "Messages".to_string(), |f| f.label.clone());
+    let title = format!("{folder} ({})", app.options.summary());
     let items: Vec<ListItem> = app
-        .headers
+        .view
         .iter()
-        .map(|h| {
+        .map(|&i| {
+            let h = &app.headers[i];
             let style = if h.seen {
                 Style::default()
             } else {

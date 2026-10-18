@@ -1,5 +1,7 @@
 //! Fetching and parsing message headers and bodies.
 
+use std::collections::HashMap;
+
 use async_imap::types::Flag;
 use futures::TryStreamExt;
 use mail_parser::{Address, DateTime, MessageParser, MimeHeaders};
@@ -9,7 +11,7 @@ use crate::mail::error::{MailError, Result};
 use crate::mail::model::{Attachment, Header, HeaderPage, Mail};
 
 /// Messages fetched per page.
-const HEADER_PAGE: u32 = 50;
+const HEADER_PAGE: usize = 50;
 
 fn fmt_date(d: Option<&DateTime>) -> String {
     d.map(|d| {
@@ -43,45 +45,109 @@ fn first_name(a: Option<&Address>) -> String {
         .to_owned()
 }
 
-pub async fn fetch_headers(s: &mut Session, folder: &str, page: u32) -> Result<HeaderPage> {
+/// Every UID in a folder, newest first by the server's `INTERNALDATE`.
+///
+/// Sequence numbers and UIDs follow the order the server stored messages in,
+/// which is not date order (e.g. after Proton Bridge's initial sync), so pages
+/// must be cut from a date-sorted list rather than from the end of the mailbox.
+pub struct FolderIndex {
+    folder: String,
+    uids: Vec<u32>,
+}
+
+async fn index_folder(s: &mut Session, folder: &str) -> Result<FolderIndex> {
     let mb = s.select(folder).await?;
-    let skipped = page.saturating_mul(HEADER_PAGE);
-    if skipped >= mb.exists {
+    let mut uids = Vec::new();
+    if mb.exists > 0 {
+        let fetches: Vec<_> = s
+            .fetch("1:*", "(UID INTERNALDATE)")
+            .await?
+            .try_collect()
+            .await?;
+        let mut entries: Vec<(i64, u32)> = fetches
+            .iter()
+            .filter_map(|f| Some((f.internal_date().map_or(0, |d| d.timestamp()), f.uid?)))
+            .collect();
+        entries.sort_unstable_by_key(|&e| std::cmp::Reverse(e));
+        uids = entries.into_iter().map(|(_, uid)| uid).collect();
+    }
+    Ok(FolderIndex {
+        folder: folder.to_owned(),
+        uids,
+    })
+}
+
+/// One page of headers, newest first. Page 0 (or a folder change) rebuilds the
+/// index so new mail shows up; later pages reuse it.
+pub async fn fetch_headers(
+    s: &mut Session,
+    index: &mut Option<FolderIndex>,
+    folder: &str,
+    page: u32,
+) -> Result<HeaderPage> {
+    let stale = page == 0 || index.as_ref().is_none_or(|i| i.folder != folder);
+    if stale {
+        *index = Some(index_folder(s, folder).await?);
+    }
+    let Some(index) = index.as_ref() else {
         return Ok(HeaderPage {
             headers: vec![],
             has_more: false,
         });
-    }
-    let end = mb.exists - skipped;
-    let start = end.saturating_sub(HEADER_PAGE - 1).max(1);
+    };
+
+    let start = (page as usize).saturating_mul(HEADER_PAGE);
+    let end = start.saturating_add(HEADER_PAGE).min(index.uids.len());
+    let Some(uids) = index.uids.get(start..end).filter(|u| !u.is_empty()) else {
+        return Ok(HeaderPage {
+            headers: vec![],
+            has_more: false,
+        });
+    };
+    let has_more = end < index.uids.len();
+
+    // Another command may have selected a different mailbox since indexing.
+    s.select(folder).await?;
+    let set = uids
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
     let fetches: Vec<_> = s
-        .fetch(format!("{start}:{end}"), "(UID FLAGS BODY.PEEK[HEADER])")
+        .uid_fetch(set, "(UID FLAGS INTERNALDATE BODY.PEEK[HEADER])")
         .await?
         .try_collect()
         .await?;
 
     let parser = MessageParser::default();
-    let mut out = Vec::new();
-    for f in fetches.iter().rev() {
+    let mut headers = Vec::with_capacity(fetches.len());
+    for f in &fetches {
         let (Some(uid), Some(raw)) = (f.uid, f.header()) else {
             continue;
         };
         let Some(msg) = parser.parse(raw) else {
             continue;
         };
-        out.push(Header {
+        // A missing or unparsable Date header falls back to the server's receive time.
+        let timestamp = msg
+            .date()
+            .map(DateTime::to_timestamp)
+            .or_else(|| f.internal_date().map(|d| d.timestamp()))
+            .unwrap_or(0);
+        headers.push(Header {
             uid,
             seen: f.flags().any(|fl| matches!(fl, Flag::Seen)),
             from: first_name(msg.from()),
             to: first_name(msg.to()),
             subject: msg.subject().unwrap_or("(no subject)").to_owned(),
             date: fmt_date(msg.date()),
+            timestamp,
         });
     }
-    Ok(HeaderPage {
-        headers: out,
-        has_more: start > 1,
-    })
+    // The server answers in UID order; restore the date order of the index.
+    let position: HashMap<u32, usize> = uids.iter().enumerate().map(|(i, &u)| (u, i)).collect();
+    headers.sort_by_key(|h| position.get(&h.uid).copied().unwrap_or(usize::MAX));
+    Ok(HeaderPage { headers, has_more })
 }
 
 pub async fn fetch_mail(s: &mut Session, folder: &str, uid: u32) -> Result<Mail> {

@@ -13,7 +13,9 @@ use ratatui::{
 };
 use ratatui_image::{picker::Picker, protocol::StatefulProtocol};
 
+use crate::account::Account;
 use crate::app::temp_files::TempFiles;
+use crate::display::ViewOptions;
 use crate::mail::{self, Command, Event, Folder, Header, Mail, Role};
 use crate::ui::{self, body::Rendered};
 
@@ -25,6 +27,7 @@ pub enum Mode {
     Links,
     Attachments,
     Image,
+    Accounts,
 }
 
 /// A message body rendered for a specific terminal width.
@@ -34,6 +37,10 @@ pub struct CachedRender {
 }
 
 pub struct App {
+    pub accounts: Vec<Account>,
+    pub active: usize,
+    switch_pending: bool,
+
     pub mode: Mode,
     pub status: String,
     quit: bool,
@@ -43,6 +50,10 @@ pub struct App {
     /// Raw name of the folder whose headers are shown.
     pub loaded: Option<String>,
     pub headers: Vec<Header>,
+    /// Indices into `headers` in display order (sorted and filtered).
+    pub view: Vec<usize>,
+    pub options: ViewOptions,
+    /// Selection within `view`.
     pub list: ListState,
     /// Whether older messages exist on the server beyond `headers`.
     has_more: bool,
@@ -65,8 +76,17 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(picker: Picker) -> Self {
+    pub fn new(
+        picker: Picker,
+        accounts: Vec<Account>,
+        active: usize,
+        options: ViewOptions,
+    ) -> Self {
+        let active = active.min(accounts.len().saturating_sub(1));
         Self {
+            accounts,
+            active,
+            switch_pending: false,
             mode: Mode::List,
             status: "connecting...".into(),
             quit: false,
@@ -74,6 +94,8 @@ impl App {
             folder_state: ListState::default(),
             loaded: None,
             headers: vec![],
+            view: vec![],
+            options,
             list: ListState::default(),
             has_more: false,
             pages_loaded: 0,
@@ -88,6 +110,31 @@ impl App {
             outbox: vec![Command::ListFolders],
             temp_files: TempFiles::default(),
         }
+    }
+
+    pub fn account(&self) -> &Account {
+        &self.accounts[self.active]
+    }
+
+    /// True once after the user picked another account; the caller must then
+    /// replace the worker with `mail::spawn(app.account().clone())`.
+    fn take_switch(&mut self) -> bool {
+        std::mem::take(&mut self.switch_pending)
+    }
+
+    /// The header under the list cursor.
+    pub fn selected_header(&self) -> Option<&Header> {
+        let i = *self.view.get(self.list.selected()?)?;
+        self.headers.get(i)
+    }
+
+    /// Recomputes the display order, keeping the cursor on message `keep` if it is still shown.
+    fn rebuild_view(&mut self, keep: Option<u32>) {
+        self.view = self.options.apply(&self.headers);
+        let idx = keep
+            .and_then(|uid| self.view.iter().position(|&i| self.headers[i].uid == uid))
+            .or((!self.view.is_empty()).then_some(0));
+        self.list.select(idx);
     }
 
     pub fn loaded_folder(&self) -> Option<&Folder> {
@@ -131,11 +178,11 @@ impl App {
     }
 
     fn on_headers(&mut self, page: u32, headers: Vec<Header>, has_more: bool) {
+        let keep = self.selected_header().map(|h| h.uid);
         self.loading_more = false;
         self.has_more = has_more;
         self.pages_loaded = page + 1;
         if page == 0 {
-            self.list.select((!headers.is_empty()).then_some(0));
             self.headers = headers;
         } else {
             // Sequence numbers shift when mail arrives, so pages can overlap.
@@ -145,6 +192,7 @@ impl App {
                 }
             }
         }
+        self.rebuild_view(keep);
         let more = if self.has_more { "+" } else { "" };
         self.status = format!("{}{more} messages", self.headers.len());
     }
@@ -193,11 +241,22 @@ impl App {
     }
 }
 
-pub async fn run(mut term: DefaultTerminal, picker: Picker, mut mail: mail::Handle) -> Result<()> {
-    let mut app = App::new(picker);
+pub async fn run(
+    mut term: DefaultTerminal,
+    picker: Picker,
+    accounts: Vec<Account>,
+    active: usize,
+    options: ViewOptions,
+) -> Result<()> {
+    let mut app = App::new(picker, accounts, active, options);
+    let mut mail = mail::spawn(app.account().clone());
     let mut input = EventStream::new();
 
     while !app.quit {
+        if app.take_switch() {
+            // Dropping the old handle stops its worker; late events from it are discarded.
+            mail = mail::spawn(app.account().clone());
+        }
         for c in app.outbox.drain(..) {
             // A closed channel means the worker stopped (e.g. connect failed);
             // its error is already in the status line, so just drop the command.

@@ -9,18 +9,25 @@ description = "A terminal IMAP email client"
 anyhow = "1.0.104"
 async-imap = { version = "0.10", default-features = false, features = ["runtime-tokio"] }
 base64 = "0.22"
+clap = { version = "4", features = ["derive"] }
 crossterm = { version = "0.28", features = ["event-stream"] }
 directories = "5"
 futures = "0.3.34"
 html2text = { version = "0.14", features = ["css"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
 mail-parser = "0.9"
 open = "5"
 ratatui = "0.29"
 ratatui-image = "5"
+rpassword = "7"
+secrecy = "0.10"
+serde = { version = "1.0.229", features = ["derive"] }
+sha2 = "0.10"
 thiserror = "2"
 tokio = { version = "1.53.3", features = ["full"] }
 tokio-rustls = "0.26"
+toml = "0.8"
 webpki-roots = "0.26"
 
 [lints.rust]

@@ -1,3 +1,4 @@
+use async_imap::error::Error as ImapError;
 use thiserror::Error;
 use tokio_rustls::rustls::pki_types::InvalidDnsNameError;
 
@@ -7,10 +8,18 @@ pub enum MailError {
     InvalidHost(#[from] InvalidDnsNameError),
     #[error("connection failed: {0}")]
     Connect(#[source] std::io::Error),
+    #[error(
+        "nothing is listening on {host}:{port}; is the local mail bridge (e.g. Proton Mail Bridge) running?"
+    )]
+    LocalServerDown { host: String, port: u16 },
+    #[error("invalid certificate fingerprint in account config")]
+    InvalidPin,
+    #[error("credentials: {0}")]
+    Credentials(String),
     #[error("login failed: {0}")]
-    Login(#[source] async_imap::error::Error),
+    Login(#[source] ImapError),
     #[error("imap: {0}")]
-    Imap(#[from] async_imap::error::Error),
+    Imap(#[from] ImapError),
     #[error("empty response from server")]
     EmptyResponse,
     #[error("could not parse message")]
@@ -18,11 +27,24 @@ pub enum MailError {
 }
 
 impl MailError {
-    /// Errors after which the session cannot be used at all.
+    /// Errors that mean the account could not be reached or authenticated at all.
     pub fn is_fatal(&self) -> bool {
         matches!(
             self,
-            Self::InvalidHost(_) | Self::Connect(_) | Self::Login(_)
+            Self::InvalidHost(_)
+                | Self::Connect(_)
+                | Self::LocalServerDown { .. }
+                | Self::InvalidPin
+                | Self::Credentials(_)
+                | Self::Login(_)
+        )
+    }
+
+    /// The session died (idle timeout, network change); a fresh login may fix it.
+    pub fn is_connection_lost(&self) -> bool {
+        matches!(
+            self,
+            Self::Imap(ImapError::Io(_) | ImapError::ConnectionLost)
         )
     }
 }

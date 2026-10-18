@@ -16,12 +16,14 @@ impl App {
             Mode::Links => self.key_links(k.code),
             Mode::Attachments => self.key_attachments(k.code),
             Mode::Image => self.key_image(k.code),
+            Mode::Accounts => self.key_accounts(k.code),
         }
     }
 
     fn key_folders(&mut self, code: KeyCode) {
         match code {
             KeyCode::Char('q') => self.quit = true,
+            KeyCode::Char('A') => self.open_accounts(),
             c if is_down(c) => self.folder_state.select_next(),
             c if is_up(c) => self.folder_state.select_previous(),
             KeyCode::Tab | KeyCode::Char('l') | KeyCode::Right => self.mode = Mode::List,
@@ -38,6 +40,7 @@ impl App {
     fn key_list(&mut self, code: KeyCode) {
         match code {
             KeyCode::Char('q') => self.quit = true,
+            KeyCode::Char('A') => self.open_accounts(),
             KeyCode::Tab | KeyCode::Char('h') | KeyCode::Left | KeyCode::Esc => {
                 self.mode = Mode::Folders;
             }
@@ -45,7 +48,7 @@ impl App {
                 let at_end = self
                     .list
                     .selected()
-                    .is_some_and(|i| i + 1 >= self.headers.len());
+                    .is_some_and(|i| i + 1 >= self.view.len());
                 if at_end {
                     self.load_more();
                 }
@@ -53,6 +56,9 @@ impl App {
             }
             c if is_up(c) => self.list.select_previous(),
             KeyCode::Char('r') => self.refresh(),
+            KeyCode::Char('s') => self.cycle_sort(),
+            KeyCode::Char('S') => self.reverse_order(),
+            KeyCode::Char('u') => self.toggle_unread_only(),
             KeyCode::Enter => self.open_selected_mail(),
             _ => {}
         }
@@ -107,6 +113,19 @@ impl App {
                     self.image_idx = i;
                     self.load_image(0);
                 }
+            }
+            _ => {}
+        }
+    }
+
+    fn key_accounts(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Esc | KeyCode::Char('q') => self.mode = Mode::List,
+            c if is_down(c) => self.popup.select_next(),
+            c if is_up(c) => self.popup.select_previous(),
+            KeyCode::Enter => {
+                let idx = self.popup.selected().unwrap_or(self.active);
+                self.switch_account(idx);
             }
             _ => {}
         }

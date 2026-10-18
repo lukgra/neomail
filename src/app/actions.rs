@@ -2,7 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
+use ratatui::widgets::ListState;
+
 use crate::app::{App, Mode};
+use crate::display::ViewOptions;
 use crate::mail::Command;
 
 impl App {
@@ -17,11 +20,42 @@ impl App {
             page: 0,
         });
         self.headers.clear();
+        self.view.clear();
         self.has_more = false;
         self.loading_more = false;
         self.pages_loaded = 0;
         self.list.select(None);
         self.mode = Mode::List;
+    }
+
+    pub(super) fn open_accounts(&mut self) {
+        self.popup.select(Some(self.active));
+        self.mode = Mode::Accounts;
+    }
+
+    /// Resets all per-account state; the run loop then starts a new worker.
+    pub(super) fn switch_account(&mut self, idx: usize) {
+        self.mode = Mode::List;
+        if idx >= self.accounts.len() || idx == self.active {
+            return;
+        }
+        self.active = idx;
+        self.folders.clear();
+        self.folder_state = ListState::default();
+        self.loaded = None;
+        self.headers.clear();
+        self.view.clear();
+        self.list.select(None);
+        self.has_more = false;
+        self.loading_more = false;
+        self.pages_loaded = 0;
+        self.mail = None;
+        self.rendered = None;
+        self.scroll = 0;
+        self.image = None;
+        self.outbox = vec![Command::ListFolders];
+        self.status = format!("connecting to {}...", self.account().name);
+        self.switch_pending = true;
     }
 
     pub(super) fn refresh(&mut self) {
@@ -48,11 +82,28 @@ impl App {
         });
     }
 
+    pub(super) fn cycle_sort(&mut self) {
+        self.change_view(|o| o.sort = o.sort.next());
+    }
+
+    pub(super) fn reverse_order(&mut self) {
+        self.change_view(|o| o.order = o.order.toggled());
+    }
+
+    pub(super) fn toggle_unread_only(&mut self) {
+        self.change_view(|o| o.unread_only = !o.unread_only);
+    }
+
+    fn change_view(&mut self, change: impl FnOnce(&mut ViewOptions)) {
+        change(&mut self.options);
+        // The order changed, so go back to the top rather than following the old cursor.
+        self.rebuild_view(None);
+        *self.list.offset_mut() = 0;
+        self.status = format!("showing: {}", self.options.summary());
+    }
+
     pub(super) fn open_selected_mail(&mut self) {
-        let (Some(folder), Some(h)) = (
-            self.loaded.clone(),
-            self.list.selected().and_then(|i| self.headers.get(i)),
-        ) else {
+        let (Some(folder), Some(h)) = (self.loaded.clone(), self.selected_header()) else {
             return;
         };
         let uid = h.uid;
