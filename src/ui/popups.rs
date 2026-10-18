@@ -2,7 +2,7 @@ use ratatui::{
     Frame,
     layout::{Constraint, Flex, Layout, Rect},
     style::{Modifier, Style},
-    widgets::{Block, Clear, List, ListItem},
+    widgets::{Block, Clear, List, ListItem, ListState},
 };
 
 use crate::app::App;
@@ -22,7 +22,7 @@ fn draw_list(
     area: Rect,
     title: &'static str,
     items: Vec<ListItem>,
-    state: &mut ratatui::widgets::ListState,
+    state: &mut ListState,
 ) {
     let height = u16::try_from(items.len())
         .unwrap_or(u16::MAX)

@@ -101,7 +101,8 @@ pub fn render(mail: &Mail, width: usize) -> Rendered {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::mail::Mail;
+    use crate::ui::body::render;
 
     #[test]
     fn renders_html_with_links_and_styles() {

@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{App, Mode};
+use crate::app::{App, Mode};
 use crate::mail::Command;
 
 impl App {
@@ -185,7 +185,7 @@ fn unique_path(dir: &Path, name: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::app::actions::{sanitize_filename, unique_path};
 
     #[test]
     fn sanitizes_hostile_names() {

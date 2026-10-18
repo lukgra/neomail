@@ -4,9 +4,9 @@ use async_imap::types::Flag;
 use futures::TryStreamExt;
 use mail_parser::{Address, DateTime, MessageParser, MimeHeaders};
 
-use super::client::Session;
-use super::error::{MailError, Result};
-use super::model::{Attachment, Header, HeaderPage, Mail};
+use crate::mail::client::Session;
+use crate::mail::error::{MailError, Result};
+use crate::mail::model::{Attachment, Header, HeaderPage, Mail};
 
 /// Messages fetched per page.
 const HEADER_PAGE: u32 = 50;

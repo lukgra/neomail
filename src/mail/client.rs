@@ -5,8 +5,8 @@ use std::sync::Arc;
 use tokio::net::TcpStream;
 use tokio_rustls::{TlsConnector, client::TlsStream, rustls};
 
-use super::error::{MailError, Result};
 use crate::config::Config;
+use crate::mail::error::{MailError, Result};
 
 pub type Session = async_imap::Session<TlsStream<TcpStream>>;
 

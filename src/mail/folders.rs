@@ -4,9 +4,9 @@ use async_imap::types::NameAttribute;
 use base64::Engine;
 use futures::TryStreamExt;
 
-use super::client::Session;
-use super::error::Result;
-use super::model::{Folder, Role};
+use crate::mail::client::Session;
+use crate::mail::error::Result;
+use crate::mail::model::{Folder, Role};
 
 /// IMAP folder names use "modified UTF-7" (e.g. "&AUI-" = "ł"). Decode for display.
 fn decode_utf7(s: &str) -> String {
@@ -127,7 +127,8 @@ pub async fn list_folders(s: &mut Session) -> Result<Vec<Folder>> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::mail::folders::{decode_utf7, guess_role};
+    use crate::mail::model::Role;
 
     #[test]
     fn decodes_modified_utf7() {

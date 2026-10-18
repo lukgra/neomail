@@ -5,9 +5,9 @@ use ratatui::{
     widgets::{Block, List, ListItem},
 };
 
-use super::pane_styles;
 use crate::app::{App, Mode};
 use crate::mail::Role;
+use crate::ui;
 
 pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
     let outgoing = matches!(app.loaded_role(), Role::Sent | Role::Drafts);
@@ -27,7 +27,7 @@ pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
             ListItem::new(format!("{}  {:<22.22}  {}", h.date, who, h.subject)).style(style)
         })
         .collect();
-    let (border, highlight) = pane_styles(app.mode == Mode::List);
+    let (border, highlight) = ui::pane_styles(app.mode == Mode::List);
     let list = List::new(items)
         .block(Block::bordered().title(title).border_style(border))
         .highlight_style(highlight);

@@ -2,12 +2,12 @@
 
 use tokio::sync::mpsc;
 
-use super::client::{Session, connect};
-use super::error::Result;
-use super::folders::list_folders;
-use super::messages::{fetch_headers, fetch_mail};
-use super::model::{Command, Event};
 use crate::config::Config;
+use crate::mail::client::{self, Session};
+use crate::mail::error::Result;
+use crate::mail::folders;
+use crate::mail::messages;
+use crate::mail::model::{Command, Event};
 
 const CHANNEL_CAPACITY: usize = 32;
 
@@ -26,7 +26,7 @@ pub fn spawn(config: Config) -> Handle {
 }
 
 async fn run(config: Config, mut rx: mpsc::Receiver<Command>, tx: mpsc::Sender<Event>) {
-    let mut session = match connect(&config).await {
+    let mut session = match client::connect(&config).await {
         Ok(s) => s,
         Err(e) => {
             let _ = tx.send(Event::Error(e)).await;
@@ -44,9 +44,9 @@ async fn run(config: Config, mut rx: mpsc::Receiver<Command>, tx: mpsc::Sender<E
 
 async fn handle(session: &mut Session, cmd: Command) -> Result<Event> {
     Ok(match cmd {
-        Command::ListFolders => Event::Folders(list_folders(session).await?),
+        Command::ListFolders => Event::Folders(folders::list_folders(session).await?),
         Command::FetchHeaders { folder, page } => {
-            let p = fetch_headers(session, &folder, page).await?;
+            let p = messages::fetch_headers(session, &folder, page).await?;
             Event::Headers {
                 folder,
                 page,
@@ -55,7 +55,7 @@ async fn handle(session: &mut Session, cmd: Command) -> Result<Event> {
             }
         }
         Command::FetchMail { folder, uid } => {
-            Event::Mail(Box::new(fetch_mail(session, &folder, uid).await?))
+            Event::Mail(Box::new(messages::fetch_mail(session, &folder, uid).await?))
         }
     })
 }

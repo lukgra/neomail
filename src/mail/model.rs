@@ -2,7 +2,7 @@
 
 use base64::Engine;
 
-use super::error::MailError;
+use crate::mail::error::MailError;
 
 /// Requests sent from the UI to the IMAP worker.
 pub enum Command {
@@ -112,7 +112,7 @@ impl Mail {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::mail::model::{Attachment, Mail};
 
     #[test]
     fn inlines_cid_images() {
