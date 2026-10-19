@@ -7,29 +7,35 @@ use ratatui::{
 };
 
 use crate::mail::Mail;
+use crate::theme::Theme;
 
 pub struct Rendered {
     pub lines: Vec<Line<'static>>,
     pub links: Vec<String>,
 }
 
-fn luminance(r: u8, g: u8, b: u8) -> f32 {
+pub fn luminance(r: u8, g: u8, b: u8) -> f32 {
     0.2126 * r as f32 + 0.7152 * g as f32 + 0.0722 * b as f32
 }
 
-fn style_for(tags: &[RichAnnotation]) -> Style {
+fn readable(r: u8, g: u8, b: u8, light_bg: bool) -> bool {
+    let l = luminance(r, g, b);
+    if light_bg { l < 165.0 } else { l > 90.0 }
+}
+
+fn style_for(tags: &[RichAnnotation], theme: &Theme) -> Style {
     let mut st = Style::default();
     for a in tags {
         st = match a {
             RichAnnotation::Strong => st.add_modifier(Modifier::BOLD),
             RichAnnotation::Emphasis => st.add_modifier(Modifier::ITALIC),
             RichAnnotation::Strikeout => st.add_modifier(Modifier::CROSSED_OUT),
-            RichAnnotation::Code | RichAnnotation::Preformat(_) => st.fg(Color::Yellow),
-            RichAnnotation::Link(_) => st.fg(Color::Cyan).add_modifier(Modifier::UNDERLINED),
-            RichAnnotation::Image(_) => st.fg(Color::Magenta).add_modifier(Modifier::ITALIC),
-            // Honour inline text colours, but never dark ones that vanish on a dark terminal.
-            RichAnnotation::Colour(c) if luminance(c.r, c.g, c.b) > 90.0 => {
-                st.fg(Color::Rgb(c.r, c.g, c.b))
+            RichAnnotation::Code | RichAnnotation::Preformat(_) => st.patch(theme.code()),
+            RichAnnotation::Link(_) => st.patch(theme.accent()).add_modifier(Modifier::UNDERLINED),
+            RichAnnotation::Image(_) => st.patch(theme.image()).add_modifier(Modifier::ITALIC),
+            // Honour inline text colours, but not ones that vanish against the background.
+            RichAnnotation::Colour(c) if readable(c.r, c.g, c.b, theme.is_light()) => {
+                st.fg(theme.adapt(Color::Rgb(c.r, c.g, c.b)))
             }
             _ => st,
         };
@@ -37,7 +43,7 @@ fn style_for(tags: &[RichAnnotation]) -> Style {
     st
 }
 
-pub fn render(mail: &Mail, width: usize) -> Rendered {
+pub fn render(mail: &Mail, width: usize, theme: &Theme) -> Rendered {
     let width = width.max(20);
     let mut links: Vec<String> = Vec::new();
     let mut lines: Vec<Line<'static>> = Vec::new();
@@ -49,7 +55,7 @@ pub fn render(mail: &Mail, width: usize) -> Rendered {
             let mut plain = String::new();
             for ts in tl.tagged_strings() {
                 plain.push_str(&ts.s);
-                spans.push(Span::styled(ts.s.clone(), style_for(&ts.tag)));
+                spans.push(Span::styled(ts.s.clone(), style_for(&ts.tag, theme)));
                 // Number each distinct link on first sight and mark it: "text[1]"
                 for a in &ts.tag {
                     if let RichAnnotation::Link(url) = a
@@ -57,23 +63,20 @@ pub fn render(mail: &Mail, width: usize) -> Rendered {
                     {
                         links.push(url.clone());
                         let n = links.len();
-                        spans.push(Span::styled(
-                            format!("[{n}]"),
-                            Style::default().fg(Color::DarkGray),
-                        ));
+                        spans.push(Span::styled(format!("[{n}]"), theme.dim()));
                     }
                 }
             }
             let mut line = Line::from(spans);
             if plain.trim_start().starts_with('>') {
-                line = line.style(Style::default().fg(Color::DarkGray));
+                line = line.style(theme.dim());
             }
             lines.push(line);
         }
     } else if let Some(text) = &mail.text {
         for l in text.replace('\r', "").lines() {
             let style = if l.trim_start().starts_with('>') {
-                Style::default().fg(Color::DarkGray)
+                theme.dim()
             } else {
                 Style::default()
             };
@@ -90,10 +93,7 @@ pub fn render(mail: &Mail, width: usize) -> Rendered {
             Style::default().add_modifier(Modifier::BOLD),
         ));
         for (i, u) in links.iter().enumerate() {
-            lines.push(Line::styled(
-                format!("[{}] {}", i + 1, u),
-                Style::default().fg(Color::DarkGray),
-            ));
+            lines.push(Line::styled(format!("[{}] {}", i + 1, u), theme.dim()));
         }
     }
     Rendered { lines, links }
@@ -102,6 +102,7 @@ pub fn render(mail: &Mail, width: usize) -> Rendered {
 #[cfg(test)]
 mod tests {
     use crate::mail::Mail;
+    use crate::theme::Theme;
     use crate::ui::body::render;
 
     #[test]
@@ -121,7 +122,7 @@ mod tests {
             text: None,
             attachments: vec![],
         };
-        let r = render(&mail, 60);
+        let r = render(&mail, 60, &Theme::from_config(&Default::default()).unwrap());
         assert_eq!(r.links, vec!["https://example.com".to_string()]);
         let all: String = r
             .lines

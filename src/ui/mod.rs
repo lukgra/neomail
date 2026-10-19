@@ -10,8 +10,7 @@ mod reader;
 use ratatui::{
     Frame,
     layout::{Constraint, Layout},
-    style::{Color, Modifier, Style},
-    widgets::Paragraph,
+    widgets::{Block, Paragraph},
 };
 
 use crate::app::{App, Mode};
@@ -20,6 +19,7 @@ const SIDEBAR_WIDTH: u16 = 26;
 const MIN_LIST_WIDTH: u16 = 20;
 
 pub fn draw(app: &mut App, f: &mut Frame) {
+    f.render_widget(Block::new().style(app.theme.base()), f.area());
     let [main, bar] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(f.area());
     match app.mode {
         Mode::Folders | Mode::List | Mode::Accounts => {
@@ -51,10 +51,7 @@ pub fn draw(app: &mut App, f: &mut Frame) {
     } else {
         format!("{}  |  {help}", app.status)
     };
-    f.render_widget(
-        Paragraph::new(text).style(Style::default().fg(Color::DarkGray)),
-        bar,
-    );
+    f.render_widget(Paragraph::new(text).style(app.theme.dim()), bar);
 }
 
 fn help_text(mode: Mode) -> &'static str {
@@ -70,20 +67,5 @@ fn help_text(mode: Mode) -> &'static str {
         Mode::Links => "j/k move  Enter open link  q close",
         Mode::Attachments => "j/k move  Enter save to Downloads  v view image  q close",
         Mode::Image => "n/p next/prev  q back",
-    }
-}
-
-/// (border, highlight) styles for a pane, depending on whether it has focus.
-fn pane_styles(focused: bool) -> (Style, Style) {
-    if focused {
-        (
-            Style::default().fg(Color::Cyan),
-            Style::default().add_modifier(Modifier::REVERSED),
-        )
-    } else {
-        (
-            Style::default(),
-            Style::default().add_modifier(Modifier::UNDERLINED),
-        )
     }
 }
