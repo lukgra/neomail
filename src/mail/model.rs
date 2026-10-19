@@ -16,13 +16,47 @@ pub enum Command {
     FetchMail {
         folder: String,
         uid: u32,
+        /// Set `\\Seen` on the server when the message is opened.
+        mark_read: bool,
+    },
+    /// Messages matching `query` (see `messages::search_criteria`), shown like a folder.
+    Search {
+        folder: String,
+        query: String,
+    },
+    /// Cheap check for new mail: message counts only.
+    Poll {
+        folder: String,
+    },
+    SetFlag {
+        folder: String,
+        uids: Vec<u32>,
+        flag: MailFlag,
+        on: bool,
     },
     Send(Outgoing),
+    /// Moves a message to another folder.
+    Move {
+        folder: String,
+        uids: Vec<u32>,
+        dest: String,
+    },
+    /// Permanently deletes a message.
+    Expunge {
+        folder: String,
+        uids: Vec<u32>,
+    },
     /// Stores a copy of a message in a folder (used for the Sent folder).
     Append {
         folder: String,
         raw: Vec<u8>,
     },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MailFlag {
+    Seen,
+    Flagged,
 }
 
 /// A finished message ready for submission.
@@ -54,7 +88,17 @@ pub enum Event {
         warning: Option<String>,
     },
     SendFailed(MailError),
-    Appended,
+    /// Message counts of a folder, from `Command::Poll`.
+    Polled {
+        folder: String,
+        exists: u32,
+        uid_next: u32,
+        unseen: u32,
+    },
+    /// A command with nothing to report finished.
+    Done,
+    /// A move or delete did not go through; the list should be reloaded.
+    ActionFailed(MailError),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -87,6 +131,7 @@ pub struct HeaderPage {
 pub struct Header {
     pub uid: u32,
     pub seen: bool,
+    pub flagged: bool,
     pub from: String,
     pub to: String,
     pub subject: String,
@@ -95,7 +140,7 @@ pub struct Header {
     pub timestamp: i64,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Attachment {
     pub name: String,
     pub mime: String,

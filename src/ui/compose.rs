@@ -29,9 +29,19 @@ pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
         Kind::ReplyAll => "Reply all",
         Kind::Forward => "Forward",
     };
-    let head_block = Block::bordered()
+    let mut head_block = Block::bordered()
         .title(title)
         .border_style(theme.border_style(c.focus < BODY));
+    if !c.carried.is_empty() {
+        let state = if c.keep_carried { "kept" } else { "dropped" };
+        head_block = head_block.title_bottom(
+            Line::from(format!(
+                " {} forwarded file(s) {state} | Ctrl-X toggles ",
+                c.carried.len()
+            ))
+            .right_aligned(),
+        );
+    }
     let head_inner = head_block.inner(head);
     f.render_widget(head_block, head);
 

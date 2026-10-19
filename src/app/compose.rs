@@ -5,10 +5,14 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use crate::app::{App, Mode};
 use crate::compose::{self, Draft, Kind, Sender};
 use crate::editor::Editor;
-use crate::mail::{Command, Mail, Outgoing, Role};
+use crate::mail::{Attachment, Command, Mail, Outgoing, Role};
 
-pub const LABELS: [&str; 4] = ["To:", "Cc:", "Bcc:", "Subject:"];
-pub const BODY: usize = 4;
+pub const LABELS: [&str; 5] = ["To:", "Cc:", "Bcc:", "Subject:", "Attach:"];
+pub const ATTACH: usize = 4;
+pub const BODY: usize = 5;
+
+/// Above this, many mail servers refuse the message.
+const LARGE_MESSAGE: usize = 18 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
@@ -19,16 +23,19 @@ pub enum Stage {
 }
 
 pub struct Compose {
-    /// To, Cc, Bcc, Subject.
-    pub fields: [Editor; 4],
+    /// To, Cc, Bcc, Subject, Attach.
+    pub fields: [Editor; 5],
     pub body: Editor,
-    /// 0-3 header fields, `BODY` for the message.
+    /// Index into `fields`, or `BODY` for the message.
     pub focus: usize,
     pub stage: Stage,
     pub kind: Kind,
     pub return_to: Mode,
     /// Lines shown in the send confirmation.
     pub summary: Vec<String>,
+    /// Attachments of the forwarded message.
+    pub carried: Vec<Attachment>,
+    pub keep_carried: bool,
     in_reply_to: Option<String>,
     references: Vec<String>,
     ready: Option<Outgoing>,
@@ -42,6 +49,7 @@ impl Compose {
             Editor::new(false).with_text(&draft.cc),
             Editor::new(false).with_text(&draft.bcc),
             Editor::new(false).with_text(&draft.subject),
+            Editor::new(false).with_text(&draft.attach),
         ];
         let focus = match kind {
             Kind::New | Kind::Forward => 0,
@@ -55,6 +63,8 @@ impl Compose {
             kind,
             return_to,
             summary: Vec::new(),
+            carried: draft.carried,
+            keep_carried: true,
             in_reply_to: draft.in_reply_to,
             references: draft.references,
             ready: None,
@@ -71,6 +81,7 @@ impl Compose {
             s.push('\u{1}');
         }
         s.push_str(&self.body.text());
+        s.push(if self.keep_carried { '1' } else { '0' });
         s
     }
 
@@ -84,6 +95,12 @@ impl Compose {
             cc: self.fields[1].text(),
             bcc: self.fields[2].text(),
             subject: self.fields[3].text(),
+            attach: self.fields[ATTACH].text(),
+            carried: if self.keep_carried {
+                self.carried.clone()
+            } else {
+                Vec::new()
+            },
             body: self.body.text(),
             in_reply_to: self.in_reply_to.clone(),
             references: self.references.clone(),
@@ -97,6 +114,30 @@ impl Compose {
             &mut self.fields[i]
         }
     }
+}
+
+/// Tab completion in the Attach field. Returns a status note when it did anything,
+/// or `None` when there is nothing to complete (so Tab moves on).
+fn complete_attach(field: &mut Editor) -> Option<String> {
+    let text = field.text();
+    let (head, token) = compose::split_last_path(&text);
+    if token.is_empty() {
+        return None;
+    }
+    let (done, names) = compose::complete_path(token);
+    if names.is_empty() || (done == token && names.len() == 1) {
+        return None;
+    }
+    if done != token {
+        field.set_text(&format!("{head}{done}"));
+    }
+    Some(if names.len() > 1 {
+        let shown: Vec<&str> = names.iter().take(8).map(String::as_str).collect();
+        let more = if names.len() > 8 { " ..." } else { "" };
+        format!("{}{more}", shown.join("  "))
+    } else {
+        String::new()
+    })
 }
 
 impl App {
@@ -190,6 +231,16 @@ impl App {
                     self.close_compose();
                 }
             }
+            KeyCode::Char('x') if ctrl && !c.carried.is_empty() => {
+                c.keep_carried = !c.keep_carried;
+            }
+            KeyCode::Tab if c.focus == ATTACH => {
+                let note = complete_attach(&mut c.fields[ATTACH]);
+                match note {
+                    Some(note) => self.status = note,
+                    None => c.focus = BODY,
+                }
+            }
             KeyCode::BackTab => c.focus = c.focus.saturating_sub(1),
             KeyCode::Tab | KeyCode::Enter | KeyCode::Down if in_header => c.focus += 1,
             KeyCode::Up if in_header => c.focus = c.focus.saturating_sub(1),
@@ -203,14 +254,36 @@ impl App {
     fn confirm_send(&mut self) {
         let sender = self.sender();
         let Some(c) = &mut self.compose else { return };
-        let draft = c.draft();
-        match compose::build(&draft, &sender) {
+        let mut draft = c.draft();
+        let files = match compose::load_attachments(&draft.attach) {
+            Ok(f) => f,
+            Err(e) => {
+                self.status = format!("attachment: {e}");
+                return;
+            }
+        };
+        let mut attachments = std::mem::take(&mut draft.carried);
+        attachments.extend(files);
+        match compose::build(&draft, &sender, &attachments) {
             Ok(out) => {
                 let mut summary = vec![format!("To: {}", out.recipients.join(", "))];
                 if draft.subject.trim().is_empty() {
                     summary.push("Subject: (none)".into());
                 } else {
                     summary.push(format!("Subject: {}", draft.subject.trim()));
+                }
+                if !attachments.is_empty() {
+                    let names: Vec<String> = attachments
+                        .iter()
+                        .map(|a| format!("{} ({})", a.name, compose::human_size(a.data.len())))
+                        .collect();
+                    summary.push(format!("Attachments: {}", names.join(", ")));
+                }
+                if out.raw.len() > LARGE_MESSAGE {
+                    summary.push(format!(
+                        "Large message ({}): many servers reject over ~20 MB.",
+                        compose::human_size(out.raw.len())
+                    ));
                 }
                 if c.body.is_blank() {
                     summary.push("The message is empty.".into());
@@ -264,34 +337,11 @@ impl App {
 #[cfg(test)]
 mod tests {
     use ratatui::{Terminal, backend::TestBackend, crossterm::event::KeyModifiers};
-    use ratatui_image::picker::Picker;
 
     use super::*;
-    use crate::account::{Account, Preset, Security};
-    use crate::display::ViewOptions;
-    use crate::keys::{Keymap, KeysConfig};
-    use crate::theme::{Theme, ThemeConfig};
 
     fn app() -> App {
-        let account = Account {
-            name: "me".into(),
-            host: "imap.example.org".into(),
-            port: 993,
-            security: Security::Tls,
-            username: "me@example.org".into(),
-            pinned_cert_sha256: None,
-            display_name: Some("Me".into()),
-            email: None,
-            smtp: Preset::Gmail.smtp(),
-        };
-        App::new(
-            Picker::from_fontsize((8, 16)),
-            vec![account],
-            0,
-            ViewOptions::default(),
-            Theme::from_config(&ThemeConfig::default()).unwrap(),
-            Keymap::from_config(&KeysConfig::default()).unwrap(),
-        )
+        crate::app::test_app()
     }
 
     fn screen(app: &mut App) -> String {
@@ -332,6 +382,7 @@ mod tests {
         press(&mut app, KeyCode::Tab);
         press(&mut app, KeyCode::Tab);
         type_text(&mut app, "Hi there");
+        press(&mut app, KeyCode::Tab);
         press(&mut app, KeyCode::Tab);
         type_text(&mut app, "Hello Bob");
         let shown = screen(&mut app);
@@ -421,5 +472,92 @@ mod tests {
         assert_eq!(c.fields[3].text(), "Re: Lunch?");
         assert_eq!(c.focus, BODY);
         assert!(c.body.text().contains("> hi"));
+    }
+
+    #[test]
+    fn attaches_files_with_tab_completion() {
+        let dir = std::env::temp_dir().join(format!("neomail-compose-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("notes.txt"), b"hello").unwrap();
+
+        let mut app = app();
+        app.start_compose(Kind::New, None);
+        type_text(&mut app, "bob@example.com");
+        for _ in 0..4 {
+            press(&mut app, KeyCode::Tab);
+        }
+        assert_eq!(app.compose.as_ref().unwrap().focus, ATTACH);
+        type_text(&mut app, &format!("{}/no", dir.display()));
+        press(&mut app, KeyCode::Tab);
+        let c = app.compose.as_ref().unwrap();
+        assert_eq!(c.focus, ATTACH, "completion keeps the focus");
+        assert_eq!(
+            c.fields[ATTACH].text(),
+            format!("{}/notes.txt", dir.display())
+        );
+        press(&mut app, KeyCode::Tab);
+        assert_eq!(
+            app.compose.as_ref().unwrap().focus,
+            BODY,
+            "Tab moves on when complete"
+        );
+
+        app.handle_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+        let shown = screen(&mut app);
+        assert!(shown.contains("notes.txt (5 B)"), "{shown}");
+        press(&mut app, KeyCode::Enter);
+        let Some(Command::Send(out)) = app.outbox.iter().find(|c| matches!(c, Command::Send(_)))
+        else {
+            panic!("no send queued")
+        };
+        assert!(String::from_utf8_lossy(&out.raw).contains("notes.txt"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_missing_attachment_blocks_sending() {
+        let mut app = app();
+        app.start_compose(Kind::New, None);
+        type_text(&mut app, "bob@example.com");
+        for _ in 0..4 {
+            press(&mut app, KeyCode::Tab);
+        }
+        type_text(&mut app, "/definitely/not/here.txt");
+        app.handle_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+        assert_eq!(app.compose.as_ref().unwrap().stage, Stage::Editing);
+        assert!(app.status.starts_with("attachment:"));
+    }
+
+    #[test]
+    fn forwarding_carries_attachments_until_dropped() {
+        use crate::mail::{Attachment, Mail};
+        let mail = Mail {
+            folder: "INBOX".into(),
+            uid: 1,
+            from: "Ann <ann@x.org>".into(),
+            to: "me@example.org".into(),
+            subject: "Report".into(),
+            date: "today".into(),
+            html: None,
+            text: Some("see file".into()),
+            attachments: vec![Attachment {
+                name: "report.pdf".into(),
+                mime: "application/pdf".into(),
+                cid: None,
+                data: vec![1; 2048],
+            }],
+            reply: Default::default(),
+        };
+        let mut app = app();
+        app.start_compose(Kind::Forward, Some(&mail));
+        type_text(&mut app, "bob@example.com");
+        app.handle_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+        assert!(screen(&mut app).contains("report.pdf (2 KB)"));
+        press(&mut app, KeyCode::Esc);
+
+        app.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        assert!(!app.compose.as_ref().unwrap().keep_carried);
+        app.handle_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+        assert!(!screen(&mut app).contains("report.pdf"));
     }
 }

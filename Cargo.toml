@@ -18,6 +18,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
 mail-builder = "1.0.0"
 mail-parser = "0.9"
+mime_guess = "2"
 open = "5"
 ratatui = "0.29"
 ratatui-image = "5"

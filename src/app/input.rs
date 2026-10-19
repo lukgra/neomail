@@ -19,6 +19,10 @@ impl App {
         }
         match self.mode {
             Mode::Compose => {}
+            Mode::Search => self.key_search(k),
+            Mode::ConfirmDelete => {
+                self.finish_delete(matches!(k.code, KeyCode::Char('y') | KeyCode::Enter));
+            }
             Mode::Folders => self.key_folders(k.code),
             Mode::List => self.key_list(k.code),
             Mode::Read => self.key_read(k),
@@ -72,6 +76,26 @@ impl App {
             Action::Sort => self.cycle_sort(),
             Action::Reverse => self.reverse_order(),
             Action::Unread => self.toggle_unread_only(),
+            Action::Delete => self.delete_message(),
+            Action::ForceDelete => self.force_delete(),
+            Action::Archive => self.archive_message(),
+            Action::Spam => self.spam_message(),
+            Action::ToggleRead => self.toggle_read(),
+            Action::ToggleStar => self.toggle_star(),
+            Action::Starred => self.toggle_starred_only(),
+            Action::Search => self.open_search(),
+        }
+    }
+
+    fn key_search(&mut self, k: KeyEvent) {
+        match k.code {
+            KeyCode::Enter => self.run_search(),
+            KeyCode::Esc => self.cancel_search_input(),
+            _ => {
+                if let Some(e) = &mut self.search_input {
+                    e.input(k);
+                }
+            }
         }
     }
 
@@ -96,6 +120,11 @@ impl App {
         match code {
             KeyCode::Char('q') => self.quit = true,
             KeyCode::Char('A') => self.open_accounts(),
+            KeyCode::Esc if !self.selected.is_empty() => {
+                self.selected.clear();
+                self.status.clear();
+            }
+            KeyCode::Esc if self.search.is_some() => self.clear_search(),
             KeyCode::Tab | KeyCode::Char('h') | KeyCode::Left | KeyCode::Esc => {
                 self.mode = Mode::Folders;
             }
@@ -114,6 +143,15 @@ impl App {
             KeyCode::Char('s') => self.cycle_sort(),
             KeyCode::Char('S') => self.reverse_order(),
             KeyCode::Char('u') => self.toggle_unread_only(),
+            KeyCode::Char('x') => self.toggle_select(),
+            KeyCode::Char('X') => self.select_all(),
+            KeyCode::Char('/') => self.open_search(),
+            KeyCode::Char('m') => self.toggle_read(),
+            KeyCode::Char('*') => self.toggle_star(),
+            KeyCode::Char('!') => self.spam_message(),
+            KeyCode::Char('d') => self.delete_message(),
+            KeyCode::Char('D') => self.force_delete(),
+            KeyCode::Char('e') => self.archive_message(),
             KeyCode::Enter => self.open_selected_mail(),
             _ => {}
         }
@@ -139,6 +177,12 @@ impl App {
             }
             KeyCode::Char('i') => self.load_image(0),
             KeyCode::Char('o') => self.open_in_browser(),
+            KeyCode::Char('m') => self.toggle_read(),
+            KeyCode::Char('*') => self.toggle_star(),
+            KeyCode::Char('!') => self.spam_message(),
+            KeyCode::Char('d') => self.delete_message(),
+            KeyCode::Char('D') => self.force_delete(),
+            KeyCode::Char('e') => self.archive_message(),
             _ => {}
         }
     }

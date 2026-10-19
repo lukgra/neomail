@@ -39,6 +39,47 @@ order = "newest"   # or "oldest"
 unread_only = false
 ```
 
+## Working with the list
+
+| Key | Action |
+|---|---|
+| `Enter` | read |
+| `d` | delete: asks "are you sure?", then moves to Trash |
+| `D` | delete for good, immediately, no questions asked |
+| `e` / `!` | archive / spam (inside Junk, `!` moves back to the Inbox) |
+| `m` | mark read / unread |
+| `*` | star / unstar |
+| `x` / `X` | mark the message and move down / mark all visible |
+| `/` | search |
+| `Esc` | clear marks, then leave search results |
+
+Inside the Trash folder (or on an account with no Trash) `d` deletes for good
+after the same confirmation. Archive moves to the folder the server marks as
+Archive (Gmail's "All Mail" counts). If any messages are marked with `x`,
+delete, archive, spam, read and star apply to all of them, otherwise to the
+message under the cursor (or the open one). The same actions are on the space
+menu (`space d`, `space D`, `space e`, `space !`, `space m`, `space *`, `space /`), and
+`space v f` shows starred mail only.
+
+Opening a message marks it read; press `m` to mark it unread again. Set
+`mark_read_on_open = false` under `[display]` to stop that.
+
+**Search** looks in the open folder on the server. Plain words match From, To
+or Subject; add `from:`, `to:`, `subject:` or `body:` to narrow it, and
+`unread`, `starred`, `since:2026-01-31`, `before:2026-02-01` as filters. All
+terms must match, e.g. `from:ann invoice since:2026-01-01`. Quote phrases:
+`body:"big cat"`. Searching message bodies can be slow on some servers.
+
+**New mail** is checked every 60 seconds (a cheap server query; the list only
+reloads when something changed). Configure it under `[display]`:
+
+```toml
+[display]
+refresh_interval = 60    # seconds, 0 turns it off
+bell = false             # ring the terminal bell on new mail
+mark_read_on_open = true
+```
+
 ## Writing mail
 
 Press `space` to open the key menu (it lists what each key does), then `c` to
@@ -46,11 +87,16 @@ compose, `r` to reply, `a` to reply to all and `f` to forward. Reply and forward
 work on the open message or the one under the cursor in the list. Messages are
 plain text; long lines are wrapped at 72 columns when sent.
 
-In the editor: `Tab` / `Shift-Tab` move between To, Cc, Bcc, Subject and the
+In the editor: `Tab` / `Shift-Tab` move between To, Cc, Bcc, Subject, Attach and the
 message, `Ctrl-S` sends (after a confirmation), `Esc` discards (asks first if
 you typed something), `Ctrl-Z` undoes. Emacs-style keys work too (`Ctrl-A/E`
 line start/end, `Ctrl-W` delete word, `Ctrl-K` delete to end of line, `Alt-B/F`
 word left/right). If a send fails the text stays in the editor.
+
+To attach files, type their paths in the Attach field, separated by commas
+(`~` works, quote paths that contain commas); `Tab` completes paths. The send
+confirmation lists the files and sizes. Forwarding keeps the original's
+attachments; `Ctrl-X` drops them.
 
 Sending needs an outgoing (SMTP) server. Gmail and Proton Bridge are known;
 for anything else neomail guesses from the IMAP settings (`imap.example.org`
@@ -71,10 +117,12 @@ leader = "space"          # or e.g. "ctrl-x", ","
 "q" = "none"
 ```
 
-Actions: `compose`, `reply`, `reply_all`, `forward`, `refresh`, `accounts`,
-`quit`, `sort`, `reverse`, `unread`. Defaults: `c` compose, `r` reply, `a`
-reply all, `f` forward, `g` refresh, `A` accounts, `q` quit, `v s` / `v o` /
-`v u` for sort, order and unread-only. Refresh is also on `F5`, and the reader
+Actions: `compose`, `reply`, `reply_all`, `forward`, `delete`, `archive`,
+`spam`, `toggle_read`, `toggle_star`, `search`, `refresh`, `accounts`, `quit`,
+`sort`, `reverse`, `unread`, `starred`. Defaults: `c` compose, `r` reply, `a`
+reply all, `f` forward, `d` delete, `D` delete for good, `e` archive, `!` spam, `m` read/unread,
+`*` star, `/` search, `g` refresh, `A` accounts, `q` quit, and `v s` / `v o` /
+`v u` / `v f` for sort, order, unread-only and starred-only. Refresh is also on `F5`, and the reader
 pages with `Ctrl-D` / `Ctrl-U` (space is the menu key now).
 
 ## Themes

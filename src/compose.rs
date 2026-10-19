@@ -1,6 +1,7 @@
 //! Building outgoing mail: reply/forward drafts, address parsing and message assembly.
 
 use std::borrow::Cow;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -8,7 +9,7 @@ use mail_builder::MessageBuilder;
 use mail_builder::headers::address::{Address, EmailAddress};
 use sha2::{Digest, Sha256};
 
-use crate::mail::{Addr, Mail, Outgoing};
+use crate::mail::{Addr, Attachment, Mail, Outgoing};
 
 /// Column at which outgoing plain text is wrapped.
 const WRAP_WIDTH: usize = 72;
@@ -28,6 +29,10 @@ pub struct Draft {
     pub bcc: String,
     pub subject: String,
     pub body: String,
+    /// Comma-separated file paths typed in the Attach field.
+    pub attach: String,
+    /// Attachments of a forwarded message.
+    pub carried: Vec<Attachment>,
     /// Message-ID being replied to, without angle brackets.
     pub in_reply_to: Option<String>,
     pub references: Vec<String>,
@@ -148,6 +153,7 @@ pub fn draft_for(kind: Kind, mail: &Mail, me: &[&str]) -> Draft {
                 body,
                 in_reply_to: info.message_id.clone(),
                 references,
+                ..Draft::default()
             }
         }
         Kind::Forward => Draft {
@@ -160,6 +166,7 @@ pub fn draft_for(kind: Kind, mail: &Mail, me: &[&str]) -> Draft {
                 mail.to,
                 plain_text(mail).trim_end()
             ),
+            carried: mail.attachments.clone(),
             ..Draft::default()
         },
     }
@@ -331,8 +338,147 @@ fn wrap_line(line: &str) -> String {
     out
 }
 
+/// Splits the Attach field into paths: comma separated, `"quoted"` paths may contain commas.
+pub fn parse_paths(text: &str) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let (mut cur, mut quoted) = (String::new(), false);
+    for c in text.chars() {
+        match c {
+            '"' => quoted = !quoted,
+            ',' if !quoted => out.push(std::mem::take(&mut cur)),
+            c => cur.push(c),
+        }
+    }
+    out.push(cur);
+    out.iter()
+        .map(|p| p.trim())
+        .filter(|p| !p.is_empty())
+        .map(expand_home)
+        .collect()
+}
+
+fn expand_home(p: &str) -> PathBuf {
+    let home = || directories::BaseDirs::new().map(|d| d.home_dir().to_path_buf());
+    match p.strip_prefix('~') {
+        Some("") => home().unwrap_or_else(|| PathBuf::from(p)),
+        Some(rest) if rest.starts_with('/') => home()
+            .map(|h| h.join(rest.trim_start_matches('/')))
+            .unwrap_or_else(|| PathBuf::from(p)),
+        _ => PathBuf::from(p),
+    }
+}
+
+/// Largest single file we are willing to load into memory.
+const MAX_FILE: u64 = 100 * 1024 * 1024;
+
+/// Reads every file named in the Attach field.
+pub fn load_attachments(text: &str) -> Result<Vec<Attachment>, String> {
+    parse_paths(text)
+        .iter()
+        .map(|path| {
+            let shown = path.display();
+            let meta = std::fs::metadata(path).map_err(|e| format!("{shown}: {e}"))?;
+            if !meta.is_file() {
+                return Err(format!("{shown} is not a file"));
+            }
+            if meta.len() > MAX_FILE {
+                return Err(format!("{shown} is too large to attach"));
+            }
+            let data = std::fs::read(path).map_err(|e| format!("{shown}: {e}"))?;
+            let name = path
+                .file_name()
+                .map_or_else(|| "attachment".into(), |n| n.to_string_lossy().into_owned());
+            Ok(Attachment {
+                name,
+                mime: mime_guess::from_path(path)
+                    .first_or_octet_stream()
+                    .essence_str()
+                    .to_owned(),
+                cid: None,
+                data,
+            })
+        })
+        .collect()
+}
+
+/// "1.2 MB" style size.
+pub fn human_size(bytes: usize) -> String {
+    const KB: f64 = 1024.0;
+    let b = bytes as f64;
+    if b < KB {
+        format!("{bytes} B")
+    } else if b < KB * KB {
+        format!("{:.0} KB", b / KB)
+    } else {
+        format!("{:.1} MB", b / (KB * KB))
+    }
+}
+
+/// Splits the Attach text into what precedes the last path and that last path.
+pub fn split_last_path(text: &str) -> (&str, &str) {
+    let mut quoted = false;
+    let mut cut = 0;
+    for (i, c) in text.char_indices() {
+        match c {
+            '"' => quoted = !quoted,
+            ',' if !quoted => cut = i + 1,
+            _ => {}
+        }
+    }
+    let (head, tail) = text.split_at(cut);
+    let trimmed = tail.trim_start();
+    (&text[..head.len() + (tail.len() - trimmed.len())], trimmed)
+}
+
+/// Completes a partly typed path. Returns the new text for it and all candidates.
+pub fn complete_path(token: &str) -> (String, Vec<String>) {
+    let (quote, raw) = match token.strip_prefix('"') {
+        Some(rest) => ("\"", rest),
+        None => ("", token),
+    };
+    let (dir_part, prefix) = match raw.rfind('/') {
+        Some(i) => raw.split_at(i + 1),
+        None => ("", raw),
+    };
+    let dir = if dir_part.is_empty() {
+        PathBuf::from(".")
+    } else {
+        expand_home(dir_part)
+    };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return (token.to_owned(), Vec::new());
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(Result::ok)
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if !name.starts_with(prefix) || (name.starts_with('.') && !prefix.starts_with('.')) {
+                return None;
+            }
+            let dir = e.file_type().is_ok_and(|t| t.is_dir());
+            Some(if dir { format!("{name}/") } else { name })
+        })
+        .collect();
+    names.sort();
+    let Some(first) = names.first() else {
+        return (token.to_owned(), names);
+    };
+    let common = names.iter().skip(1).fold(first.clone(), |acc, n| {
+        acc.chars()
+            .zip(n.chars())
+            .take_while(|(a, b)| a == b)
+            .map(|(a, _)| a)
+            .collect()
+    });
+    (format!("{quote}{dir_part}{common}"), names)
+}
+
 /// Assembles the final RFC 5322 message and its envelope.
-pub fn build(draft: &Draft, sender: &Sender) -> Result<Outgoing, String> {
+pub fn build(
+    draft: &Draft,
+    sender: &Sender,
+    attachments: &[Attachment],
+) -> Result<Outgoing, String> {
     let all = recipients(draft)?;
     let to = parse_addresses(&draft.to)?;
     let cc = parse_addresses(&draft.cc)?;
@@ -359,6 +505,10 @@ pub fn build(draft: &Draft, sender: &Sender) -> Result<Outgoing, String> {
     }
     if !draft.references.is_empty() {
         b = b.references(draft.references.clone());
+    }
+    for a in attachments {
+        let name: String = a.name.chars().filter(|c| !c.is_control()).collect();
+        b = b.attachment(a.mime.clone(), name, a.data.clone());
     }
     let raw = b.write_to_vec().map_err(|e| e.to_string())?;
     Ok(Outgoing {
@@ -471,6 +621,69 @@ mod tests {
     }
 
     #[test]
+    fn parses_attach_paths() {
+        let p = parse_paths("/tmp/a.txt, \"/tmp/b, c.txt\" ,, ~/d.pdf");
+        assert_eq!(p[0], PathBuf::from("/tmp/a.txt"));
+        assert_eq!(p[1], PathBuf::from("/tmp/b, c.txt"));
+        assert_eq!(p.len(), 3);
+        assert!(p[2].is_absolute() || p[2].starts_with("~"));
+        assert_eq!(split_last_path("/a, /b/c"), ("/a, ", "/b/c"));
+        assert_eq!(split_last_path("only"), ("", "only"));
+        assert_eq!(split_last_path("\"x, y\", z"), ("\"x, y\", ", "z"));
+    }
+
+    #[test]
+    fn loads_and_completes_files() {
+        let dir = std::env::temp_dir().join(format!("neomail-attach-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("docs")).unwrap();
+        std::fs::write(dir.join("report-1.pdf"), b"%PDF").unwrap();
+        std::fs::write(dir.join("report-2.pdf"), b"%PDF").unwrap();
+        let d = dir.display();
+
+        let files = load_attachments(&format!("{d}/report-1.pdf")).unwrap();
+        assert_eq!(files[0].name, "report-1.pdf");
+        assert_eq!(files[0].mime, "application/pdf");
+        assert!(load_attachments(&format!("{d}/missing.txt")).is_err());
+        assert!(
+            load_attachments(&format!("{d}/docs"))
+                .unwrap_err()
+                .contains("not a file")
+        );
+
+        let (done, all) = complete_path(&format!("{d}/rep"));
+        assert_eq!(done, format!("{d}/report-"));
+        assert_eq!(all.len(), 2);
+        let (done, _) = complete_path(&format!("{d}/do"));
+        assert_eq!(done, format!("{d}/docs/"));
+        let (same, none) = complete_path(&format!("{d}/zzz"));
+        assert_eq!(same, format!("{d}/zzz"));
+        assert!(none.is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn attachments_end_up_in_the_message() {
+        let s = Sender {
+            name: None,
+            email: "me@me.org".into(),
+        };
+        let d = Draft {
+            to: "a@b.com".into(),
+            body: "see attached".into(),
+            ..Draft::default()
+        };
+        let file = Attachment {
+            name: "notes.txt".into(),
+            mime: "text/plain".into(),
+            cid: None,
+            data: b"hello".to_vec(),
+        };
+        let raw = String::from_utf8_lossy(&build(&d, &s, &[file]).unwrap().raw).to_string();
+        assert!(raw.contains("multipart/mixed"));
+        assert!(raw.contains("notes.txt"));
+    }
+
+    #[test]
     fn builds_message_without_bcc_header() {
         let d = Draft {
             to: "a@b.com".into(),
@@ -485,7 +698,7 @@ mod tests {
             name: Some("Me".into()),
             email: "me@me.org".into(),
         };
-        let out = build(&d, &s).unwrap();
+        let out = build(&d, &s, &[]).unwrap();
         let text = String::from_utf8_lossy(&out.raw).to_string();
         assert_eq!(out.recipients, vec!["a@b.com", "secret@b.com"]);
         assert!(!text.to_lowercase().contains("bcc"));
@@ -493,6 +706,6 @@ mod tests {
         assert!(text.contains("In-Reply-To: <m2@x.org>"));
         assert!(text.contains("References: <m1@x.org> <m2@x.org>"));
         assert!(text.contains("@me.org>"));
-        assert!(build(&Draft::default(), &s).is_err());
+        assert!(build(&Draft::default(), &s, &[]).is_err());
     }
 }

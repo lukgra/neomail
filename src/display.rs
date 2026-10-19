@@ -54,7 +54,15 @@ impl Order {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+fn yes() -> bool {
+    true
+}
+
+fn default_refresh() -> u64 {
+    60
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ViewOptions {
     #[serde(default)]
     pub sort: SortKey,
@@ -62,6 +70,31 @@ pub struct ViewOptions {
     pub order: Order,
     #[serde(default)]
     pub unread_only: bool,
+    #[serde(default)]
+    pub starred_only: bool,
+    /// Mark a message as read when it is opened.
+    #[serde(default = "yes")]
+    pub mark_read_on_open: bool,
+    /// Seconds between checks for new mail; 0 turns it off.
+    #[serde(default = "default_refresh")]
+    pub refresh_interval: u64,
+    /// Ring the terminal bell when new mail arrives.
+    #[serde(default)]
+    pub bell: bool,
+}
+
+impl Default for ViewOptions {
+    fn default() -> Self {
+        Self {
+            sort: SortKey::default(),
+            order: Order::default(),
+            unread_only: false,
+            starred_only: false,
+            mark_read_on_open: true,
+            refresh_interval: default_refresh(),
+            bell: false,
+        }
+    }
 }
 
 impl ViewOptions {
@@ -71,6 +104,7 @@ impl ViewOptions {
         // with equal dates keep that order.
         let mut idx: Vec<usize> = (0..headers.len())
             .filter(|&i| !self.unread_only || !headers[i].seen)
+            .filter(|&i| !self.starred_only || headers[i].flagged)
             .collect();
         match self.sort {
             SortKey::Date => idx.sort_by_key(|&i| std::cmp::Reverse(headers[i].timestamp)),
@@ -87,6 +121,9 @@ impl ViewOptions {
         let mut s = format!("{} {}", self.sort.label(), self.order.arrow());
         if self.unread_only {
             s.push_str(" · unread");
+        }
+        if self.starred_only {
+            s.push_str(" · starred");
         }
         s
     }

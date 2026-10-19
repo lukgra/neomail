@@ -36,9 +36,21 @@ async fn run(account: Account, mut rx: mpsc::Receiver<Command>, tx: mpsc::Sender
     while let Some(cmd) = rx.recv().await {
         let evt = match cmd {
             Command::Send(out) => send(&account, &mut session, &mut index, out).await,
-            cmd => execute(&account, &mut session, &mut index, &cmd)
-                .await
-                .unwrap_or_else(Event::Error),
+            cmd => {
+                let action = matches!(
+                    cmd,
+                    Command::Move { .. } | Command::Expunge { .. } | Command::SetFlag { .. }
+                );
+                execute(&account, &mut session, &mut index, &cmd)
+                    .await
+                    .unwrap_or_else(|e| {
+                        if action {
+                            Event::ActionFailed(e)
+                        } else {
+                            Event::Error(e)
+                        }
+                    })
+            }
         };
         if tx.send(evt).await.is_err() {
             break; // UI is gone
@@ -139,6 +151,13 @@ async fn execute(
     }
 }
 
+/// Drops removed messages from the cached folder index so later pages stay consistent.
+fn forget(index: &mut Option<FolderIndex>, folder: &str, uids: &[u32]) {
+    if let Some(i) = index.as_mut().filter(|i| i.folder == folder) {
+        i.uids.retain(|u| !uids.contains(u));
+    }
+}
+
 async fn handle(
     session: &mut Session,
     index: &mut Option<FolderIndex>,
@@ -156,12 +175,53 @@ async fn handle(
             }
         }
         Command::Send(_) => unreachable!("sends are handled before reaching the IMAP session"),
+        Command::Move { folder, uids, dest } => {
+            messages::move_messages(session, folder, uids, dest).await?;
+            forget(index, folder, uids);
+            Event::Done
+        }
+        Command::Expunge { folder, uids } => {
+            messages::delete_messages(session, folder, uids).await?;
+            forget(index, folder, uids);
+            Event::Done
+        }
+        Command::SetFlag {
+            folder,
+            uids,
+            flag,
+            on,
+        } => {
+            messages::set_flag(session, folder, uids, *flag, *on).await?;
+            Event::Done
+        }
+        Command::Poll { folder } => {
+            let (exists, uid_next, unseen) = messages::poll(session, folder).await?;
+            Event::Polled {
+                folder: folder.clone(),
+                exists,
+                uid_next,
+                unseen,
+            }
+        }
+        Command::Search { folder, query } => {
+            let p = messages::search(session, index, folder, query).await?;
+            Event::Headers {
+                folder: folder.clone(),
+                page: 0,
+                headers: p.headers,
+                has_more: p.has_more,
+            }
+        }
         Command::Append { folder, raw } => {
             session.append(folder, Some("(\\Seen)"), None, raw).await?;
-            Event::Appended
+            Event::Done
         }
-        Command::FetchMail { folder, uid } => {
-            Event::Mail(Box::new(messages::fetch_mail(session, folder, *uid).await?))
-        }
+        Command::FetchMail {
+            folder,
+            uid,
+            mark_read,
+        } => Event::Mail(Box::new(
+            messages::fetch_mail(session, folder, *uid, *mark_read).await?,
+        )),
     })
 }

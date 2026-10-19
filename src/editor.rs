@@ -118,6 +118,18 @@ impl Editor {
         self
     }
 
+    /// Replaces the content of a single-line editor, cursor at the end.
+    pub fn set_text(&mut self, text: &str) {
+        self.checkpoint(false);
+        let line: String = text
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect();
+        self.col = line.chars().count();
+        self.row = 0;
+        self.lines = vec![line];
+    }
+
     pub fn text(&self) -> String {
         self.lines.join("\n")
     }

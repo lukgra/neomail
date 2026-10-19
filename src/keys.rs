@@ -121,6 +121,14 @@ pub enum Action {
     Sort,
     Reverse,
     Unread,
+    Delete,
+    ForceDelete,
+    Archive,
+    Spam,
+    ToggleRead,
+    ToggleStar,
+    Starred,
+    Search,
 }
 
 const ACTIONS: &[(&str, Action, &str)] = &[
@@ -134,6 +142,14 @@ const ACTIONS: &[(&str, Action, &str)] = &[
     ("sort", Action::Sort, "cycle sort"),
     ("reverse", Action::Reverse, "reverse order"),
     ("unread", Action::Unread, "unread only"),
+    ("delete", Action::Delete, "delete"),
+    ("force_delete", Action::ForceDelete, "delete for good"),
+    ("archive", Action::Archive, "archive"),
+    ("spam", Action::Spam, "spam / not spam"),
+    ("toggle_read", Action::ToggleRead, "read / unread"),
+    ("toggle_star", Action::ToggleStar, "star"),
+    ("starred", Action::Starred, "starred only"),
+    ("search", Action::Search, "search"),
 ];
 
 impl Action {
@@ -152,6 +168,14 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("r", "reply"),
     ("a", "reply_all"),
     ("f", "forward"),
+    ("d", "delete"),
+    ("D", "force_delete"),
+    ("e", "archive"),
+    ("!", "spam"),
+    ("m", "toggle_read"),
+    ("*", "toggle_star"),
+    ("/", "search"),
+    ("v f", "starred"),
     ("g", "refresh"),
     ("A", "accounts"),
     ("q", "quit"),
@@ -299,16 +323,16 @@ mod tests {
         let top = m.options(&[]);
         assert!(top.contains(&("v".into(), "+view".into())));
         assert!(top.contains(&("c".into(), "compose".into())));
-        assert_eq!(m.options(&keys("v")).len(), 3);
+        assert_eq!(m.options(&keys("v")).len(), 4);
     }
 
     #[test]
     fn overrides_unbind_and_conflicts() {
         let mut cfg = KeysConfig::default();
-        cfg.bindings.insert("m c".into(), "compose".into());
+        cfg.bindings.insert("n c".into(), "compose".into());
         cfg.bindings.insert("c".into(), "none".into());
         let m = Keymap::from_config(&cfg).unwrap();
-        assert!(matches!(m.step(&keys("m c")), Step::Run(Action::Compose)));
+        assert!(matches!(m.step(&keys("n c")), Step::Run(Action::Compose)));
         assert!(matches!(m.step(&keys("c")), Step::Unbound));
 
         let mut bad = KeysConfig::default();
