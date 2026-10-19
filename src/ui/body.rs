@@ -121,6 +121,7 @@ mod tests {
             ),
             text: None,
             attachments: vec![],
+            reply: Default::default(),
         };
         let r = render(&mail, 60, &Theme::from_config(&Default::default()).unwrap());
         assert_eq!(r.links, vec!["https://example.com".to_string()]);

@@ -39,6 +39,44 @@ order = "newest"   # or "oldest"
 unread_only = false
 ```
 
+## Writing mail
+
+Press `space` to open the key menu (it lists what each key does), then `c` to
+compose, `r` to reply, `a` to reply to all and `f` to forward. Reply and forward
+work on the open message or the one under the cursor in the list. Messages are
+plain text; long lines are wrapped at 72 columns when sent.
+
+In the editor: `Tab` / `Shift-Tab` move between To, Cc, Bcc, Subject and the
+message, `Ctrl-S` sends (after a confirmation), `Esc` discards (asks first if
+you typed something), `Ctrl-Z` undoes. Emacs-style keys work too (`Ctrl-A/E`
+line start/end, `Ctrl-W` delete word, `Ctrl-K` delete to end of line, `Alt-B/F`
+word left/right). If a send fails the text stays in the editor.
+
+Sending needs an outgoing (SMTP) server. Gmail and Proton Bridge are known;
+for anything else neomail guesses from the IMAP settings (`imap.example.org`
+becomes `smtp.example.org`, port 465). If the guess is wrong, the send error
+says so; set the right server with `neomail account smtp <name>`. For servers
+that don't file sent mail themselves, a copy is saved to the Sent folder.
+
+The menu is configurable in `config.toml`:
+
+```toml
+[keys]
+leader = "space"          # or e.g. "ctrl-x", ","
+
+[keys.bindings]           # key sequence = action ("none" removes a default)
+"c" = "compose"
+"m n" = "compose"         # sequences of several keys open sub-menus
+"v s" = "sort"
+"q" = "none"
+```
+
+Actions: `compose`, `reply`, `reply_all`, `forward`, `refresh`, `accounts`,
+`quit`, `sort`, `reverse`, `unread`. Defaults: `c` compose, `r` reply, `a`
+reply all, `f` forward, `g` refresh, `A` accounts, `q` quit, `v s` / `v o` /
+`v u` for sort, order and unread-only. Refresh is also on `F5`, and the reader
+pages with `Ctrl-D` / `Ctrl-U` (space is the menu key now).
+
 ## Themes
 
 Pick a preset and optionally override single colours in `config.toml`:
@@ -83,6 +121,10 @@ src/
   account.rs     Account type and provider presets
   config.rs      config file (accounts, display defaults, theme)
   theme.rs       colour presets and overrides
+  keys.rs        leader-key menu and bindings
+  compose.rs     replies, forwards, address parsing, message building
+  editor.rs      the soft-wrapping text editor
+  mail/smtp.rs   sending
   display.rs     list sort/filter options
   auth.rs        keychain password storage
   cli/           clap commands and the `account` wizard

@@ -1,6 +1,7 @@
 //! Application state and the main event loop.
 
 mod actions;
+pub mod compose;
 mod input;
 mod temp_files;
 
@@ -14,8 +15,11 @@ use ratatui::{
 use ratatui_image::{picker::Picker, protocol::StatefulProtocol};
 
 use crate::account::Account;
+use crate::app::compose::Compose;
 use crate::app::temp_files::TempFiles;
+use crate::compose::Kind;
 use crate::display::ViewOptions;
+use crate::keys::{Key, Keymap};
 use crate::mail::{self, Command, Event, Folder, Header, Mail, Role};
 use crate::theme::Theme;
 use crate::ui::{self, body::Rendered};
@@ -29,6 +33,7 @@ pub enum Mode {
     Attachments,
     Image,
     Accounts,
+    Compose,
 }
 
 /// A message body rendered for a specific terminal width.
@@ -68,6 +73,12 @@ pub struct App {
     pub popup: ListState,
 
     pub theme: Theme,
+    pub keymap: Keymap,
+    /// Keys typed after the leader, while the menu is open.
+    pub which: Option<Vec<Key>>,
+    pub compose: Option<Compose>,
+    /// Reply/forward waiting for the selected message to be fetched.
+    pending_compose: Option<Kind>,
     pub picker: Picker,
     pub image: Option<StatefulProtocol>,
     pub image_idx: usize,
@@ -84,6 +95,7 @@ impl App {
         active: usize,
         options: ViewOptions,
         theme: Theme,
+        keymap: Keymap,
     ) -> Self {
         let active = active.min(accounts.len().saturating_sub(1));
         Self {
@@ -108,6 +120,10 @@ impl App {
             scroll: 0,
             popup: ListState::default(),
             theme,
+            keymap,
+            which: None,
+            compose: None,
+            pending_compose: None,
             picker,
             image: None,
             image_idx: 0,
@@ -170,8 +186,12 @@ impl App {
                 self.on_headers(page, headers, has_more);
             }
             Event::Mail(m) => self.on_mail(*m),
+            Event::Sent { warning } => self.on_sent(warning),
+            Event::SendFailed(e) => self.on_send_failed(&e),
+            Event::Appended => {}
             Event::Error(e) => {
                 self.loading_more = false;
+                self.pending_compose = None;
                 self.status = if e.is_fatal() {
                     e.to_string()
                 } else {
@@ -237,11 +257,15 @@ impl App {
                 *n = n.saturating_sub(1);
             }
         }
+        self.status.clear();
+        if let Some(kind) = self.pending_compose.take() {
+            self.start_compose(kind, Some(&m));
+            return;
+        }
         self.mail = Some(m);
         self.rendered = None;
         self.scroll = 0;
         self.mode = Mode::Read;
-        self.status.clear();
     }
 }
 
@@ -252,8 +276,9 @@ pub async fn run(
     active: usize,
     options: ViewOptions,
     theme: Theme,
+    keymap: Keymap,
 ) -> Result<()> {
-    let mut app = App::new(picker, accounts, active, options, theme);
+    let mut app = App::new(picker, accounts, active, options, theme, keymap);
     let mut mail = mail::spawn(app.account().clone());
     let mut input = EventStream::new();
 
@@ -279,6 +304,7 @@ pub async fn run(
             }
             ev = input.next() => match ev {
                 Some(Ok(TermEvent::Key(k))) if k.kind == KeyEventKind::Press => app.handle_key(k),
+                Some(Ok(TermEvent::Paste(text))) => app.handle_paste(&text),
                 Some(Ok(_)) => {} // resize etc.: just redraw
                 Some(Err(e)) => return Err(e.into()),
                 None => break,

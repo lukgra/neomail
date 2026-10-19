@@ -20,6 +20,8 @@ pub enum MailError {
     Login(#[source] ImapError),
     #[error("imap: {0}")]
     Imap(#[from] ImapError),
+    #[error("smtp: {0}")]
+    Smtp(String),
     #[error("empty response from server")]
     EmptyResponse,
     #[error("could not parse message")]
