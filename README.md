@@ -5,8 +5,10 @@ A terminal IMAP email client built with [ratatui](https://ratatui.rs).
 ## Accounts
 
 Accounts are added with a CLI wizard that tests the login before saving.
-The account list lives in `config.toml` (`neomail account list` prints its
-path); **passwords are stored in the OS keychain**, never in files, so you only
+The account list lives in `~/.config/neomail/config.toml` (or under
+`$XDG_CONFIG_HOME`; `NEOMAIL_CONFIG` points at another file, and
+`neomail account list` prints the path in use). A config from the old
+platform-specific location is copied over on first run; **passwords are stored in the OS keychain**, never in files, so you only
 log in once.
 
 ```sh
@@ -37,6 +39,29 @@ order = "newest"   # or "oldest"
 unread_only = false
 ```
 
+## Themes
+
+Pick a preset and optionally override single colours in `config.toml`:
+
+```toml
+[theme]
+name = "catppuccin-mocha"
+# optional overrides
+accent = "#f5c2e7"
+border_focused = "blue"
+bg = "none"          # keep the terminal's own (e.g. transparent) background
+```
+
+Presets: `default` (plain terminal colours), `catppuccin-mocha`,
+`catppuccin-macchiato`, `catppuccin-frappe`, `catppuccin-latte`, `nord`,
+`gruvbox`, `dracula`, `tokyo-night`.
+
+Overridable colours: `bg`, `text`, `text_dim`, `accent`, `border`,
+`border_focused`, `selection_bg`, `selection_fg`, `code`, `image`. Values are
+`#rrggbb`, a 0-255 palette index, or an ANSI name (`blue`, `lightcyan`, ...).
+Without truecolor support (`COLORTERM`), RGB colours fall back to the nearest
+256-colour entry.
+
 Pages of 50 are cut from the whole folder sorted by date, so the newest mail
 is always on the first page (the server's own order is not date order, e.g.
 after a Proton Bridge sync). Opening or refreshing a folder fetches a small
@@ -56,7 +81,8 @@ cargo run --release
 src/
   main.rs        entry point: config, worker, terminal setup
   account.rs     Account type and provider presets
-  config.rs      config file (accounts, display defaults)
+  config.rs      config file (accounts, display defaults, theme)
+  theme.rs       colour presets and overrides
   display.rs     list sort/filter options
   auth.rs        keychain password storage
   cli/           clap commands and the `account` wizard

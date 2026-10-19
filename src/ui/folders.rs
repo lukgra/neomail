@@ -1,19 +1,23 @@
 use ratatui::{
     Frame,
     layout::Rect,
-    style::{Color, Modifier, Style},
+    style::{Modifier, Style},
     text::{Line, Span},
     widgets::{Block, List, ListItem},
 };
 
 use crate::app::{App, Mode};
 use crate::mail::Folder;
-use crate::ui;
+use crate::theme::Theme;
 
 pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
     let width = area.width.saturating_sub(2) as usize;
-    let items: Vec<ListItem> = app.folders.iter().map(|fo| item(fo, width)).collect();
-    let (border, highlight) = ui::pane_styles(app.mode == Mode::Folders);
+    let items: Vec<ListItem> = app
+        .folders
+        .iter()
+        .map(|fo| item(fo, width, &app.theme))
+        .collect();
+    let (border, highlight) = app.theme.pane_styles(app.mode == Mode::Folders);
     let list = List::new(items)
         .block(
             Block::bordered()
@@ -24,7 +28,7 @@ pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
     f.render_stateful_widget(list, area, &mut app.folder_state);
 }
 
-fn item(fo: &Folder, width: usize) -> ListItem<'static> {
+fn item(fo: &Folder, width: usize, theme: &Theme) -> ListItem<'static> {
     let count = match fo.unseen {
         Some(n) if n > 0 => n.to_string(),
         _ => String::new(),
@@ -43,11 +47,6 @@ fn item(fo: &Folder, width: usize) -> ListItem<'static> {
     ListItem::new(Line::from(vec![
         Span::styled(label, name_style),
         Span::raw(" ".repeat(pad)),
-        Span::styled(
-            count,
-            Style::default()
-                .fg(Color::Cyan)
-                .add_modifier(Modifier::BOLD),
-        ),
+        Span::styled(count, theme.accent().add_modifier(Modifier::BOLD)),
     ]))
 }

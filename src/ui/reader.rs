@@ -31,7 +31,7 @@ pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
         Some(c) if c.width == width => c,
         slot => slot.insert(CachedRender {
             width,
-            body: body::render(m, width),
+            body: body::render(m, width, &app.theme),
         }),
     };
     let rendered = &cached.body;

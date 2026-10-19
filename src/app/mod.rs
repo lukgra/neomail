@@ -17,6 +17,7 @@ use crate::account::Account;
 use crate::app::temp_files::TempFiles;
 use crate::display::ViewOptions;
 use crate::mail::{self, Command, Event, Folder, Header, Mail, Role};
+use crate::theme::Theme;
 use crate::ui::{self, body::Rendered};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +67,7 @@ pub struct App {
     /// Selection state shared by the links and attachments popups.
     pub popup: ListState,
 
+    pub theme: Theme,
     pub picker: Picker,
     pub image: Option<StatefulProtocol>,
     pub image_idx: usize,
@@ -81,6 +83,7 @@ impl App {
         accounts: Vec<Account>,
         active: usize,
         options: ViewOptions,
+        theme: Theme,
     ) -> Self {
         let active = active.min(accounts.len().saturating_sub(1));
         Self {
@@ -104,6 +107,7 @@ impl App {
             rendered: None,
             scroll: 0,
             popup: ListState::default(),
+            theme,
             picker,
             image: None,
             image_idx: 0,
@@ -247,8 +251,9 @@ pub async fn run(
     accounts: Vec<Account>,
     active: usize,
     options: ViewOptions,
+    theme: Theme,
 ) -> Result<()> {
-    let mut app = App::new(picker, accounts, active, options);
+    let mut app = App::new(picker, accounts, active, options, theme);
     let mut mail = mail::spawn(app.account().clone());
     let mut input = EventStream::new();
 
