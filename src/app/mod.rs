@@ -4,6 +4,10 @@ mod actions;
 pub mod compose;
 mod input;
 mod temp_files;
+mod triage;
+
+use std::io::Write;
+use std::time::Duration;
 
 use anyhow::Result;
 use futures::StreamExt;
@@ -13,12 +17,16 @@ use ratatui::{
     widgets::ListState,
 };
 use ratatui_image::{picker::Picker, protocol::StatefulProtocol};
+use tokio::time::MissedTickBehavior;
 
 use crate::account::Account;
 use crate::app::compose::Compose;
 use crate::app::temp_files::TempFiles;
+use std::collections::HashSet;
+
 use crate::compose::Kind;
 use crate::display::ViewOptions;
+use crate::editor::Editor;
 use crate::keys::{Key, Keymap};
 use crate::mail::{self, Command, Event, Folder, Header, Mail, Role};
 use crate::theme::Theme;
@@ -34,12 +42,25 @@ pub enum Mode {
     Image,
     Accounts,
     Compose,
+    ConfirmDelete,
+    Search,
 }
 
 /// A message body rendered for a specific terminal width.
 pub struct CachedRender {
     pub width: usize,
     pub body: Rendered,
+}
+
+/// A delete waiting for the user's confirmation.
+pub struct PendingDelete {
+    pub folder: String,
+    pub uids: Vec<u32>,
+    /// The Trash folder to move to; `None` means delete for good.
+    pub dest: Option<String>,
+    /// The subject, or "3 messages".
+    pub label: String,
+    pub return_to: Mode,
 }
 
 pub struct App {
@@ -63,8 +84,18 @@ pub struct App {
     pub list: ListState,
     /// Whether older messages exist on the server beyond `headers`.
     has_more: bool,
-    pages_loaded: u32,
     loading_more: bool,
+    /// UIDs marked for a bulk action.
+    pub selected: HashSet<u32>,
+    /// The active search, shown in place of the plain folder listing.
+    pub search: Option<String>,
+    pub search_input: Option<Editor>,
+    /// (messages, next UID) of the open folder at the last poll.
+    poll_baseline: Option<(u32, u32)>,
+    /// Shown after the next list reload instead of the usual count.
+    notice: Option<String>,
+    /// Set when the terminal bell should ring once.
+    pub ring: bool,
 
     pub mail: Option<Mail>,
     pub rendered: Option<CachedRender>,
@@ -79,6 +110,7 @@ pub struct App {
     pub compose: Option<Compose>,
     /// Reply/forward waiting for the selected message to be fetched.
     pending_compose: Option<Kind>,
+    pub pending_delete: Option<PendingDelete>,
     pub picker: Picker,
     pub image: Option<StatefulProtocol>,
     pub image_idx: usize,
@@ -113,8 +145,13 @@ impl App {
             options,
             list: ListState::default(),
             has_more: false,
-            pages_loaded: 0,
             loading_more: false,
+            selected: HashSet::new(),
+            search: None,
+            search_input: None,
+            poll_baseline: None,
+            notice: None,
+            ring: false,
             mail: None,
             rendered: None,
             scroll: 0,
@@ -124,6 +161,7 @@ impl App {
             which: None,
             compose: None,
             pending_compose: None,
+            pending_delete: None,
             picker,
             image: None,
             image_idx: 0,
@@ -188,7 +226,17 @@ impl App {
             Event::Mail(m) => self.on_mail(*m),
             Event::Sent { warning } => self.on_sent(warning),
             Event::SendFailed(e) => self.on_send_failed(&e),
-            Event::Appended => {}
+            Event::Done => {}
+            Event::Polled {
+                folder,
+                exists,
+                uid_next,
+                unseen,
+            } => self.on_polled(folder, exists, uid_next, unseen),
+            Event::ActionFailed(e) => {
+                self.refresh();
+                self.status = format!("failed: {e}");
+            }
             Event::Error(e) => {
                 self.loading_more = false;
                 self.pending_compose = None;
@@ -205,9 +253,10 @@ impl App {
         let keep = self.selected_header().map(|h| h.uid);
         self.loading_more = false;
         self.has_more = has_more;
-        self.pages_loaded = page + 1;
         if page == 0 {
             self.headers = headers;
+            let present: HashSet<u32> = self.headers.iter().map(|h| h.uid).collect();
+            self.selected.retain(|u| present.contains(u));
         } else {
             // Sequence numbers shift when mail arrives, so pages can overlap.
             for h in headers {
@@ -218,7 +267,13 @@ impl App {
         }
         self.rebuild_view(keep);
         let more = if self.has_more { "+" } else { "" };
-        self.status = format!("{}{more} messages", self.headers.len());
+        let n = self.headers.len();
+        self.status = match (&self.search, self.notice.take()) {
+            (_, Some(notice)) => notice,
+            (Some(q), None) if n == 0 => format!("no results for \"{q}\""),
+            (Some(q), None) => format!("{n}{more} results for \"{q}\""),
+            (None, None) => format!("{n}{more} messages"),
+        };
     }
 
     fn on_folders(&mut self, folders: Vec<Folder>) {
@@ -244,7 +299,8 @@ impl App {
         if self.loaded.as_deref() != Some(m.folder.as_str()) {
             return;
         }
-        if let Some(h) = self.headers.iter_mut().find(|h| h.uid == m.uid)
+        if self.options.mark_read_on_open
+            && let Some(h) = self.headers.iter_mut().find(|h| h.uid == m.uid)
             && !h.seen
         {
             h.seen = true;
@@ -281,6 +337,15 @@ pub async fn run(
     let mut app = App::new(picker, accounts, active, options, theme, keymap);
     let mut mail = mail::spawn(app.account().clone());
     let mut input = EventStream::new();
+    let mut ticker = match app.options.refresh_interval {
+        0 => None,
+        secs => {
+            let period = Duration::from_secs(secs);
+            let mut t = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+            t.set_missed_tick_behavior(MissedTickBehavior::Delay);
+            Some(t)
+        }
+    };
 
     while !app.quit {
         if app.take_switch() {
@@ -293,9 +358,19 @@ pub async fn run(
             let _ = mail.commands.send(c).await;
         }
         term.draw(|f| ui::draw(&mut app, f))?;
+        if std::mem::take(&mut app.ring) {
+            let mut out = std::io::stdout();
+            let _ = out.write_all(b"\x07").and_then(|()| out.flush());
+        }
 
         // Sleep until either the user or the worker has something for us.
         tokio::select! {
+            () = async {
+                match &mut ticker {
+                    Some(t) => { t.tick().await; }
+                    None => std::future::pending::<()>().await,
+                }
+            } => app.poll(),
             Some(e) = mail.events.recv() => {
                 app.on_event(e);
                 while let Ok(e) = mail.events.try_recv() {
@@ -312,4 +387,30 @@ pub async fn run(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn test_app() -> App {
+    use crate::account::{Preset, Security};
+    use crate::keys::KeysConfig;
+    use crate::theme::ThemeConfig;
+    let account = Account {
+        name: "me".into(),
+        host: "imap.example.org".into(),
+        port: 993,
+        security: Security::Tls,
+        username: "me@example.org".into(),
+        pinned_cert_sha256: None,
+        display_name: Some("Me".into()),
+        email: None,
+        smtp: Preset::Gmail.smtp(),
+    };
+    App::new(
+        Picker::from_fontsize((8, 16)),
+        vec![account],
+        0,
+        ViewOptions::default(),
+        Theme::from_config(&ThemeConfig::default()).unwrap(),
+        Keymap::from_config(&KeysConfig::default()).unwrap(),
+    )
 }

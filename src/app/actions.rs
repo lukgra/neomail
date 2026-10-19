@@ -23,7 +23,9 @@ impl App {
         self.view.clear();
         self.has_more = false;
         self.loading_more = false;
-        self.pages_loaded = 0;
+        self.search = None;
+        self.selected.clear();
+        self.poll_baseline = None;
         self.list.select(None);
         self.mode = Mode::List;
     }
@@ -48,7 +50,9 @@ impl App {
         self.list.select(None);
         self.has_more = false;
         self.loading_more = false;
-        self.pages_loaded = 0;
+        self.search = None;
+        self.selected.clear();
+        self.poll_baseline = None;
         self.mail = None;
         self.rendered = None;
         self.scroll = 0;
@@ -62,7 +66,10 @@ impl App {
         self.status = "refreshing...".into();
         self.outbox.push(Command::ListFolders);
         if let Some(folder) = self.loaded.clone() {
-            self.outbox.push(Command::FetchHeaders { folder, page: 0 });
+            self.outbox.push(match self.search.clone() {
+                Some(query) => Command::Search { folder, query },
+                None => Command::FetchHeaders { folder, page: 0 },
+            });
         }
     }
 
@@ -78,7 +85,7 @@ impl App {
         self.status = "loading more...".into();
         self.outbox.push(Command::FetchHeaders {
             folder,
-            page: self.pages_loaded,
+            page: self.next_page(),
         });
     }
 
@@ -92,6 +99,10 @@ impl App {
 
     pub(super) fn toggle_unread_only(&mut self) {
         self.change_view(|o| o.unread_only = !o.unread_only);
+    }
+
+    pub(super) fn toggle_starred_only(&mut self) {
+        self.change_view(|o| o.starred_only = !o.starred_only);
     }
 
     fn change_view(&mut self, change: impl FnOnce(&mut ViewOptions)) {
@@ -108,7 +119,12 @@ impl App {
         };
         let uid = h.uid;
         self.status = "loading...".into();
-        self.outbox.push(Command::FetchMail { folder, uid });
+        let mark_read = self.options.mark_read_on_open;
+        self.outbox.push(Command::FetchMail {
+            folder,
+            uid,
+            mark_read,
+        });
     }
 
     pub(super) fn close_mail(&mut self) {

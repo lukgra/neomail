@@ -10,7 +10,8 @@ pub mod tls;
 mod worker;
 
 pub use error::MailError;
+pub use messages::HEADER_PAGE;
 #[cfg(test)]
 pub use model::ReplyInfo;
-pub use model::{Addr, Command, Event, Folder, Header, Mail, Outgoing, Role};
+pub use model::{Addr, Attachment, Command, Event, Folder, Header, Mail, MailFlag, Outgoing, Role};
 pub use worker::spawn;

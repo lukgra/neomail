@@ -91,7 +91,8 @@ pub async fn list_folders(s: &mut Session) -> Result<Vec<Folder>> {
             NameAttribute::Drafts => Some(Role::Drafts),
             NameAttribute::Trash => Some(Role::Trash),
             NameAttribute::Junk => Some(Role::Junk),
-            NameAttribute::Archive => Some(Role::Archive),
+            // Gmail's "All Mail": moving a message there is how Gmail archives it.
+            NameAttribute::Archive | NameAttribute::All => Some(Role::Archive),
             _ => None,
         });
         let is_inbox = name.eq_ignore_ascii_case("INBOX");

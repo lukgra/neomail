@@ -2,6 +2,7 @@ use ratatui::{
     Frame,
     layout::Rect,
     style::{Modifier, Style},
+    text::{Line, Span},
     widgets::{Block, List, ListItem},
 };
 
@@ -13,7 +14,13 @@ pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
     let folder = app
         .loaded_folder()
         .map_or_else(|| "Messages".to_string(), |f| f.label.clone());
-    let title = format!("{folder} ({})", app.options.summary());
+    let mut title = format!("{folder} ({})", app.options.summary());
+    if let Some(q) = &app.search {
+        title = format!("{folder}: search \"{q}\"");
+    }
+    if !app.selected.is_empty() {
+        title.push_str(&format!(" [{} selected]", app.selected.len()));
+    }
     let items: Vec<ListItem> = app
         .view
         .iter()
@@ -25,7 +32,18 @@ pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
                 Style::default().add_modifier(Modifier::BOLD)
             };
             let who = if outgoing { &h.to } else { &h.from };
-            ListItem::new(format!("{}  {:<22.22}  {}", h.date, who, h.subject)).style(style)
+            let mark = if app.selected.contains(&h.uid) {
+                "● "
+            } else {
+                "  "
+            };
+            let star = if h.flagged { "★ " } else { "  " };
+            ListItem::new(Line::from(vec![
+                Span::styled(mark, app.theme.accent()),
+                Span::styled(star, app.theme.accent()),
+                Span::raw(format!("{}  {:<22.22}  {}", h.date, who, h.subject)),
+            ]))
+            .style(style)
         })
         .collect();
     let (border, highlight) = app.theme.pane_styles(app.mode == Mode::List);

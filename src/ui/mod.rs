@@ -11,6 +11,7 @@ mod reader;
 use ratatui::{
     Frame,
     layout::{Constraint, Layout},
+    text::{Line, Span},
     widgets::{Block, Paragraph},
 };
 
@@ -22,8 +23,14 @@ const MIN_LIST_WIDTH: u16 = 20;
 pub fn draw(app: &mut App, f: &mut Frame) {
     f.render_widget(Block::new().style(app.theme.base()), f.area());
     let [main, bar] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(f.area());
-    match app.mode {
-        Mode::Folders | Mode::List | Mode::Accounts => {
+    // The delete confirmation is drawn over whichever screen it was opened from.
+    let screen = match (app.mode, &app.pending_delete) {
+        (Mode::ConfirmDelete, Some(p)) => p.return_to,
+        (Mode::ConfirmDelete, None) => Mode::List,
+        (m, _) => m,
+    };
+    match screen {
+        Mode::Folders | Mode::List | Mode::Accounts | Mode::ConfirmDelete | Mode::Search => {
             let [side, rest] = Layout::horizontal([
                 Constraint::Length(SIDEBAR_WIDTH),
                 Constraint::Min(MIN_LIST_WIDTH),
@@ -47,8 +54,39 @@ pub fn draw(app: &mut App, f: &mut Frame) {
         }
     }
 
+    if app.mode == Mode::ConfirmDelete
+        && let Some(p) = &app.pending_delete
+    {
+        let (title, note) = if p.dest.is_some() {
+            ("Delete this message?", "It will be moved to Trash.")
+        } else {
+            ("Delete permanently?", "This cannot be undone.")
+        };
+        let lines = [
+            p.label.clone(),
+            String::new(),
+            note.to_owned(),
+            "y delete | any other key cancels".into(),
+        ];
+        popups::draw_message(f, main, title, &lines, &app.theme);
+    }
+
     if let Some(prefix) = &app.which {
         popups::draw_which_key(app, prefix, f, main);
+    }
+
+    if app.mode == Mode::Search
+        && let Some(input) = &mut app.search_input
+    {
+        let width = bar.width.saturating_sub(10).max(1);
+        let view = input.view(width, 1);
+        let line = Line::from(vec![
+            Span::styled("search: ", app.theme.accent()),
+            Span::raw(view.lines.concat()),
+        ]);
+        f.render_widget(Paragraph::new(line), bar);
+        f.set_cursor_position((bar.x + 8 + view.cursor.0, bar.y));
+        return;
     }
 
     let help = help_text(app.mode);
@@ -63,12 +101,14 @@ pub fn draw(app: &mut App, f: &mut Frame) {
 fn help_text(mode: Mode) -> &'static str {
     match mode {
         Mode::Folders => "j/k move  Enter open  Tab messages  q quit",
-        Mode::List => "j/k move  Enter read  Tab folders  q quit",
+        Mode::List => "j/k move  Enter read  x select  / search  d delete  e archive  q quit",
         Mode::Accounts => "j/k move  Enter switch account  q close",
-        Mode::Read => "j/k scroll  l links  a attachments  i images  o browser  q back",
+        Mode::Read => "j/k scroll  l links  a attach  d delete  e archive  m unread  q back",
         Mode::Links => "j/k move  Enter open link  q close",
         Mode::Attachments => "j/k move  Enter save to Downloads  v view image  q close",
         Mode::Image => "n/p next/prev  q back",
+        Mode::ConfirmDelete => "y delete  any other key cancel",
+        Mode::Search => "Enter search  Esc cancel  from: to: subject: body: unread starred since:",
         Mode::Compose => "Ctrl-S send  Esc discard  Tab/Shift-Tab field  Ctrl-Z undo",
     }
 }
