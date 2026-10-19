@@ -1,22 +1,77 @@
 //! Key bindings, dispatched per mode.
 
-use ratatui::crossterm::event::{KeyCode, KeyEvent};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::app::{App, Mode};
+use crate::compose::Kind;
+use crate::keys::{Action, Key, Step};
 
 /// Lines moved by page up/down in the reader.
 const PAGE: u16 = 15;
 
 impl App {
     pub fn handle_key(&mut self, k: KeyEvent) {
+        if self.mode == Mode::Compose {
+            return self.key_compose(k);
+        }
+        if matches!(self.mode, Mode::Folders | Mode::List | Mode::Read) && self.handle_leader(k) {
+            return;
+        }
         match self.mode {
+            Mode::Compose => {}
             Mode::Folders => self.key_folders(k.code),
             Mode::List => self.key_list(k.code),
-            Mode::Read => self.key_read(k.code),
+            Mode::Read => self.key_read(k),
             Mode::Links => self.key_links(k.code),
             Mode::Attachments => self.key_attachments(k.code),
             Mode::Image => self.key_image(k.code),
             Mode::Accounts => self.key_accounts(k.code),
+        }
+    }
+
+    /// Leader menu handling; returns true when the key was consumed.
+    fn handle_leader(&mut self, k: KeyEvent) -> bool {
+        let key = Key::from(k);
+        let Some(prefix) = self.which.clone() else {
+            if key == self.keymap.leader {
+                self.which = Some(Vec::new());
+                return true;
+            }
+            return false;
+        };
+        if k.code == KeyCode::Esc {
+            self.which = None;
+            return true;
+        }
+        let mut seq = prefix;
+        seq.push(key);
+        match self.keymap.step(&seq) {
+            Step::Run(action) => {
+                self.which = None;
+                self.run_action(action);
+            }
+            Step::Pending => self.which = Some(seq),
+            Step::Unbound => {
+                self.which = None;
+                let shown: Vec<_> = seq.iter().map(Key::display).collect();
+                self.status = format!("no binding for {}", shown.join(" "));
+            }
+        }
+        true
+    }
+
+    fn run_action(&mut self, action: Action) {
+        match action {
+            Action::Compose => self.start_compose(Kind::New, None),
+            Action::Reply => self.compose_from_selection(Kind::Reply),
+            Action::ReplyAll => self.compose_from_selection(Kind::ReplyAll),
+            Action::Forward => self.compose_from_selection(Kind::Forward),
+            Action::Refresh => self.refresh(),
+            Action::Accounts => self.open_accounts(),
+            Action::Quit => self.quit = true,
+            Action::Sort => self.cycle_sort(),
+            Action::Reverse => self.reverse_order(),
+            Action::Unread => self.toggle_unread_only(),
         }
     }
 
@@ -32,7 +87,7 @@ impl App {
                     self.open_folder(i);
                 }
             }
-            KeyCode::Char('r') => self.refresh(),
+            KeyCode::F(5) => self.refresh(),
             _ => {}
         }
     }
@@ -55,7 +110,7 @@ impl App {
                 self.list.select_next();
             }
             c if is_up(c) => self.list.select_previous(),
-            KeyCode::Char('r') => self.refresh(),
+            KeyCode::F(5) => self.refresh(),
             KeyCode::Char('s') => self.cycle_sort(),
             KeyCode::Char('S') => self.reverse_order(),
             KeyCode::Char('u') => self.toggle_unread_only(),
@@ -64,14 +119,15 @@ impl App {
         }
     }
 
-    fn key_read(&mut self, code: KeyCode) {
-        match code {
+    fn key_read(&mut self, k: KeyEvent) {
+        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+        match k.code {
+            KeyCode::Char('d') if ctrl => self.scroll = self.scroll.saturating_add(PAGE),
+            KeyCode::Char('u') if ctrl => self.scroll = self.scroll.saturating_sub(PAGE),
             KeyCode::Esc | KeyCode::Char('q') => self.close_mail(),
             c if is_down(c) => self.scroll = self.scroll.saturating_add(1),
             c if is_up(c) => self.scroll = self.scroll.saturating_sub(1),
-            KeyCode::Char(' ') | KeyCode::PageDown => {
-                self.scroll = self.scroll.saturating_add(PAGE)
-            }
+            KeyCode::PageDown => self.scroll = self.scroll.saturating_add(PAGE),
             KeyCode::Char('b') | KeyCode::PageUp => self.scroll = self.scroll.saturating_sub(PAGE),
             KeyCode::Char('g') => self.scroll = 0,
             // Clamped to the real maximum when drawn.

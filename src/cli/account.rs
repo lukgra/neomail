@@ -5,11 +5,12 @@ use std::io::{self, Write};
 use anyhow::{Context, Result};
 use secrecy::SecretString;
 
-use crate::account::{Account, Preset, Security};
+use crate::account::{Account, Preset, Security, Smtp};
 use crate::auth;
 use crate::cli::AccountCommand;
 use crate::config;
 use crate::mail::client;
+use crate::mail::smtp;
 use crate::mail::tls;
 
 pub async fn run(command: AccountCommand) -> Result<()> {
@@ -18,6 +19,7 @@ pub async fn run(command: AccountCommand) -> Result<()> {
         AccountCommand::List => list(),
         AccountCommand::Remove { name } => remove(&name),
         AccountCommand::Default { name } => set_default(&name),
+        AccountCommand::Smtp { name } => setup_smtp(&name).await,
     }
 }
 
@@ -74,6 +76,9 @@ async fn add(preset: Option<Preset>) -> Result<()> {
         security,
         username,
         pinned_cert_sha256: None,
+        display_name: None,
+        email: None,
+        smtp: None,
     };
 
     if preset == Preset::ProtonBridge {
@@ -87,6 +92,10 @@ async fn add(preset: Option<Preset>) -> Result<()> {
         .context("login test failed; nothing was saved")?;
     let _ = session.logout().await;
     println!("ok");
+
+    ask_identity(&mut account)?;
+    account.smtp = Some(ask_smtp(&account, Some(preset))?);
+    test_smtp(&account, &password).await?;
 
     auth::set_password(&account.name, &password)
         .context("could not store the password in the system keychain")?;
@@ -109,6 +118,93 @@ async fn review_certificate(account: &Account) -> Result<String> {
         "certificate not trusted; nothing was saved"
     );
     Ok(hex)
+}
+
+/// Asks for the name and address used in From, when they can't be derived.
+fn ask_identity(account: &mut Account) -> Result<()> {
+    let name = prompt(
+        "Your name for outgoing mail (optional)",
+        account.display_name.as_deref(),
+    )?;
+    account.display_name = (!name.is_empty()).then_some(name);
+    if !account.username.contains('@') {
+        let email = prompt("Your email address", account.email.as_deref())?;
+        anyhow::ensure!(email.contains('@'), "that is not an email address");
+        account.email = Some(email);
+    }
+    Ok(())
+}
+
+/// Chooses the outgoing server: fixed by the preset, otherwise asked with a guess as default.
+fn ask_smtp(account: &Account, preset: Option<Preset>) -> Result<Smtp> {
+    if let Some(fixed) = preset.and_then(Preset::smtp) {
+        println!(
+            "Outgoing server: {}:{} ({})",
+            fixed.host,
+            fixed.port,
+            fixed.security.label()
+        );
+        return Ok(fixed);
+    }
+    let guess = account.smtp.clone().unwrap_or_else(|| Smtp::guess(account));
+    let host = prompt("SMTP host", Some(&guess.host))?;
+    anyhow::ensure!(!host.is_empty(), "host cannot be empty");
+    let security = match prompt("Security (tls/starttls)", Some(guess.security.label()))?
+        .to_lowercase()
+        .as_str()
+    {
+        "tls" => Security::Tls,
+        "starttls" => Security::Starttls,
+        other => anyhow::bail!("unknown security '{other}'"),
+    };
+    let default_port = match (security == guess.security, security) {
+        (true, _) => guess.port,
+        (false, Security::Tls) => 465,
+        (false, Security::Starttls) => 587,
+    };
+    let port = prompt("Port", Some(&default_port.to_string()))?
+        .parse()
+        .context("port must be a number")?;
+    let save = prompt(
+        "Save a copy of sent mail to the Sent folder? (Y/n)",
+        Some("y"),
+    )?;
+    Ok(Smtp {
+        host,
+        port,
+        security,
+        username: guess.username,
+        save_to_sent: !save.eq_ignore_ascii_case("n") && !save.eq_ignore_ascii_case("no"),
+    })
+}
+
+async fn test_smtp(account: &Account, password: &SecretString) -> Result<()> {
+    print!("Testing SMTP login... ");
+    io::stdout().flush()?;
+    smtp::check(account, password)
+        .await
+        .context("SMTP login test failed; nothing was saved")?;
+    println!("ok");
+    Ok(())
+}
+
+async fn setup_smtp(name: &str) -> Result<()> {
+    let mut config = config::load()?;
+    let mut account = config
+        .find(name)
+        .cloned()
+        .with_context(|| format!("no account named '{name}'"))?;
+    let password = auth::get_password(&account.name)
+        .context("could not read the password from the system keychain")?;
+    ask_identity(&mut account)?;
+    account.smtp = Some(ask_smtp(&account, None)?);
+    test_smtp(&account, &password).await?;
+    if let Some(slot) = config.accounts.iter_mut().find(|a| a.name == name) {
+        *slot = account;
+    }
+    config::save(&config)?;
+    println!("Saved. Press space then c in neomail to write a message.");
+    Ok(())
 }
 
 fn choose_preset() -> Result<Preset> {

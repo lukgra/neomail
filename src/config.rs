@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::account::Account;
 use crate::display::ViewOptions;
+use crate::keys::KeysConfig;
 use crate::theme::ThemeConfig;
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -21,6 +22,9 @@ pub struct Config {
     /// Colour theme and overrides.
     #[serde(default, skip_serializing_if = "ThemeConfig::is_empty")]
     pub theme: ThemeConfig,
+    /// Leader key and key sequences.
+    #[serde(default, skip_serializing_if = "KeysConfig::is_empty")]
+    pub keys: KeysConfig,
     #[serde(default, rename = "account")]
     pub accounts: Vec<Account>,
 }

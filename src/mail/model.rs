@@ -17,6 +17,24 @@ pub enum Command {
         folder: String,
         uid: u32,
     },
+    Send(Outgoing),
+    /// Stores a copy of a message in a folder (used for the Sent folder).
+    Append {
+        folder: String,
+        raw: Vec<u8>,
+    },
+}
+
+/// A finished message ready for submission.
+#[derive(Clone)]
+pub struct Outgoing {
+    /// Envelope sender.
+    pub from: String,
+    /// Envelope recipients: To, Cc and Bcc.
+    pub recipients: Vec<String>,
+    pub raw: Vec<u8>,
+    /// Folder to store a copy in after sending, if the server doesn't do it itself.
+    pub save_to: Option<String>,
 }
 
 /// Results sent from the IMAP worker back to the UI.
@@ -31,6 +49,12 @@ pub enum Event {
     },
     Mail(Box<Mail>),
     Error(MailError),
+    /// The message was submitted; `warning` is set if filing the Sent copy failed.
+    Sent {
+        warning: Option<String>,
+    },
+    SendFailed(MailError),
+    Appended,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -71,6 +95,7 @@ pub struct Header {
     pub timestamp: i64,
 }
 
+#[derive(Clone)]
 pub struct Attachment {
     pub name: String,
     pub mime: String,
@@ -84,6 +109,43 @@ impl Attachment {
     }
 }
 
+/// An email address with an optional display name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Addr {
+    pub name: Option<String>,
+    pub email: String,
+}
+
+impl Addr {
+    /// `Name <addr>` (name quoted when needed) or the bare address.
+    pub fn display(&self) -> String {
+        match self.name.as_deref().filter(|n| !n.is_empty()) {
+            Some(n) if n.chars().any(|c| "()<>[]:;@\\,.\"".contains(c)) => {
+                format!(
+                    "\"{}\" <{}>",
+                    n.replace('\\', "\\\\").replace('"', "\\\""),
+                    self.email
+                )
+            }
+            Some(n) => format!("{n} <{}>", self.email),
+            None => self.email.clone(),
+        }
+    }
+}
+
+/// Header data needed to reply to or forward a message.
+#[derive(Clone, Default)]
+pub struct ReplyInfo {
+    /// Without angle brackets.
+    pub message_id: Option<String>,
+    pub references: Vec<String>,
+    pub from: Vec<Addr>,
+    pub reply_to: Vec<Addr>,
+    pub to: Vec<Addr>,
+    pub cc: Vec<Addr>,
+}
+
+#[derive(Clone)]
 pub struct Mail {
     pub folder: String,
     pub uid: u32,
@@ -94,6 +156,7 @@ pub struct Mail {
     pub html: Option<String>,
     pub text: Option<String>,
     pub attachments: Vec<Attachment>,
+    pub reply: ReplyInfo,
 }
 
 impl Mail {
@@ -128,6 +191,7 @@ mod tests {
             date: String::new(),
             html: Some("<img src=\"cid:logo\">".into()),
             text: None,
+            reply: Default::default(),
             attachments: vec![Attachment {
                 name: "logo.png".into(),
                 mime: "image/png".into(),

@@ -9,7 +9,8 @@ use crate::mail::client::{self, Session};
 use crate::mail::error::{MailError, Result};
 use crate::mail::folders;
 use crate::mail::messages::{self, FolderIndex};
-use crate::mail::model::{Command, Event};
+use crate::mail::model::{Command, Event, Outgoing};
+use crate::mail::smtp;
 
 const CHANNEL_CAPACITY: usize = 32;
 
@@ -33,9 +34,12 @@ async fn run(account: Account, mut rx: mpsc::Receiver<Command>, tx: mpsc::Sender
     let mut session: Option<Session> = None;
     let mut index: Option<FolderIndex> = None;
     while let Some(cmd) = rx.recv().await {
-        let evt = execute(&account, &mut session, &mut index, &cmd)
-            .await
-            .unwrap_or_else(Event::Error);
+        let evt = match cmd {
+            Command::Send(out) => send(&account, &mut session, &mut index, out).await,
+            cmd => execute(&account, &mut session, &mut index, &cmd)
+                .await
+                .unwrap_or_else(Event::Error),
+        };
         if tx.send(evt).await.is_err() {
             break; // UI is gone
         }
@@ -43,6 +47,47 @@ async fn run(account: Account, mut rx: mpsc::Receiver<Command>, tx: mpsc::Sender
     if let Some(mut s) = session {
         let _ = s.logout().await;
     }
+}
+
+/// Submits a message over SMTP, then files a copy in the Sent folder if requested.
+async fn send(
+    account: &Account,
+    session: &mut Option<Session>,
+    index: &mut Option<FolderIndex>,
+    out: Outgoing,
+) -> Event {
+    let submitted = async {
+        let password = load_password(account).await?;
+        smtp::send(account, &password, &out.from, &out.recipients, &out.raw).await
+    }
+    .await;
+    if let Err(e) = submitted {
+        let e = match (&e, &account.smtp) {
+            (MailError::Smtp(_) | MailError::Connect(_), None) => {
+                let s = account.outgoing();
+                MailError::Smtp(format!(
+                    "{e} (no outgoing server configured, tried {}:{}; set it with `neomail account smtp {}`)",
+                    s.host, s.port, account.name
+                ))
+            }
+            _ => e,
+        };
+        return Event::SendFailed(e);
+    }
+    let warning = match out.save_to {
+        Some(folder) => {
+            let cmd = Command::Append {
+                folder,
+                raw: out.raw,
+            };
+            execute(account, session, index, &cmd)
+                .await
+                .err()
+                .map(|e| format!("sent, but could not save a copy to Sent: {e}"))
+        }
+        None => None,
+    };
+    Event::Sent { warning }
 }
 
 async fn establish(account: &Account) -> Result<Session> {
@@ -109,6 +154,11 @@ async fn handle(
                 headers: p.headers,
                 has_more: p.has_more,
             }
+        }
+        Command::Send(_) => unreachable!("sends are handled before reaching the IMAP session"),
+        Command::Append { folder, raw } => {
+            session.append(folder, Some("(\\Seen)"), None, raw).await?;
+            Event::Appended
         }
         Command::FetchMail { folder, uid } => {
             Event::Mail(Box::new(messages::fetch_mail(session, folder, *uid).await?))

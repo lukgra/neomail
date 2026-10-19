@@ -36,4 +36,6 @@ pub enum AccountCommand {
     Remove { name: String },
     /// Choose which account opens on start
     Default { name: String },
+    /// Set up the outgoing (SMTP) server so the account can send mail
+    Smtp { name: String },
 }

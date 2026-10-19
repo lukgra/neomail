@@ -1,6 +1,7 @@
 //! Rendering. Each submodule draws one screen or widget from `App` state.
 
 pub mod body;
+mod compose;
 mod folders;
 mod image;
 mod messages;
@@ -35,6 +36,7 @@ pub fn draw(app: &mut App, f: &mut Frame) {
             }
         }
         Mode::Image => image::draw(app, f, main),
+        Mode::Compose => compose::draw(app, f, main),
         Mode::Read | Mode::Links | Mode::Attachments => {
             reader::draw(app, f, main);
             match app.mode {
@@ -43,6 +45,10 @@ pub fn draw(app: &mut App, f: &mut Frame) {
                 _ => {}
             }
         }
+    }
+
+    if let Some(prefix) = &app.which {
+        popups::draw_which_key(app, prefix, f, main);
     }
 
     let help = help_text(app.mode);
@@ -56,16 +62,13 @@ pub fn draw(app: &mut App, f: &mut Frame) {
 
 fn help_text(mode: Mode) -> &'static str {
     match mode {
-        Mode::Folders => "j/k move  Enter open folder  Tab messages  A accounts  r refresh  q quit",
-        Mode::List => {
-            "j/k move  Enter read  s sort  S reverse  u unread  Tab/h folders  A accounts  r refresh  q quit"
-        }
+        Mode::Folders => "j/k move  Enter open  Tab messages  q quit",
+        Mode::List => "j/k move  Enter read  Tab folders  q quit",
         Mode::Accounts => "j/k move  Enter switch account  q close",
-        Mode::Read => {
-            "j/k scroll  space/b page  l links  a attachments  i images  o browser  q back"
-        }
+        Mode::Read => "j/k scroll  l links  a attachments  i images  o browser  q back",
         Mode::Links => "j/k move  Enter open link  q close",
         Mode::Attachments => "j/k move  Enter save to Downloads  v view image  q close",
         Mode::Image => "n/p next/prev  q back",
+        Mode::Compose => "Ctrl-S send  Esc discard  Tab/Shift-Tab field  Ctrl-Z undo",
     }
 }

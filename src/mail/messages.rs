@@ -8,7 +8,7 @@ use mail_parser::{Address, DateTime, MessageParser, MimeHeaders};
 
 use crate::mail::client::Session;
 use crate::mail::error::{MailError, Result};
-use crate::mail::model::{Attachment, Header, HeaderPage, Mail};
+use crate::mail::model::{Addr, Attachment, Header, HeaderPage, Mail, ReplyInfo};
 
 /// Messages fetched per page.
 const HEADER_PAGE: usize = 50;
@@ -35,6 +35,20 @@ fn fmt_addrs(a: Option<&Address>) -> String {
         })
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+fn addr_list(a: Option<&Address>) -> Vec<Addr> {
+    a.map(|a| {
+        a.iter()
+            .filter_map(|x| {
+                Some(Addr {
+                    name: x.name().map(str::to_owned).filter(|n| !n.is_empty()),
+                    email: x.address()?.to_owned(),
+                })
+            })
+            .collect()
+    })
+    .unwrap_or_default()
 }
 
 /// Display name (or bare address) of the first entry, for compact list rows.
@@ -209,6 +223,18 @@ pub async fn fetch_mail(s: &mut Session, folder: &str, uid: u32) -> Result<Mail>
         html,
         text,
         attachments,
+        reply: ReplyInfo {
+            message_id: msg.message_id().map(str::to_owned),
+            references: msg
+                .references()
+                .as_text_list()
+                .map(|l| l.into_iter().map(str::to_owned).collect())
+                .unwrap_or_default(),
+            from: addr_list(msg.from()),
+            reply_to: addr_list(msg.reply_to()),
+            to: addr_list(msg.to()),
+            cc: addr_list(msg.cc()),
+        },
     };
 
     // Mark as read now that the user actually opened it.

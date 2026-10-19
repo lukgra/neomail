@@ -17,16 +17,21 @@ use crate::mail::tls::{self, Fingerprint, Trust};
 
 pub type Session = async_imap::Session<TlsStream<TcpStream>>;
 
-pub async fn connect(account: &Account, password: &SecretString) -> Result<Session> {
+/// TLS settings for an account's servers: public roots, or its pinned certificate.
+pub fn tls_config(account: &Account) -> Result<ClientConfig> {
     let trust = match &account.pinned_cert_sha256 {
         Some(hex) => Trust::Pinned(tls::parse_fingerprint(hex).ok_or(MailError::InvalidPin)?),
         None => Trust::PublicRoots,
     };
+    Ok(tls::client_config(trust))
+}
+
+pub async fn connect(account: &Account, password: &SecretString) -> Result<Session> {
     let stream = open_tls(
         &account.host,
         account.port,
         account.security,
-        tls::client_config(trust),
+        tls_config(account)?,
     )
     .await?;
     async_imap::Client::new(stream)
@@ -51,7 +56,16 @@ async fn open_tls(
     security: Security,
     config: ClientConfig,
 ) -> Result<TlsStream<TcpStream>> {
-    let tcp = TcpStream::connect((host, port)).await.map_err(|e| {
+    let tcp = connect_tcp(host, port).await?;
+    let tcp = match security {
+        Security::Tls => tcp,
+        Security::Starttls => negotiate_starttls(tcp).await?,
+    };
+    wrap_tls(host, config, tcp).await
+}
+
+pub async fn connect_tcp(host: &str, port: u16) -> Result<TcpStream> {
+    TcpStream::connect((host, port)).await.map_err(|e| {
         if e.kind() == std::io::ErrorKind::ConnectionRefused && account::is_loopback(host) {
             MailError::LocalServerDown {
                 host: host.to_owned(),
@@ -60,11 +74,14 @@ async fn open_tls(
         } else {
             MailError::Connect(e)
         }
-    })?;
-    let tcp = match security {
-        Security::Tls => tcp,
-        Security::Starttls => negotiate_starttls(tcp).await?,
-    };
+    })
+}
+
+pub async fn wrap_tls(
+    host: &str,
+    config: ClientConfig,
+    tcp: TcpStream,
+) -> Result<TlsStream<TcpStream>> {
     let name = ServerName::try_from(host)?.to_owned();
     TlsConnector::from(Arc::new(config))
         .connect(name, tcp)
