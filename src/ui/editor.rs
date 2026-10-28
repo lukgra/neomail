@@ -522,7 +522,12 @@ impl Editor {
             KeyCode::Char('u') if ctrl => self.kill_to_start(),
             KeyCode::Char('d') if ctrl => self.delete(),
             KeyCode::Char('z') if ctrl => self.undo(),
-            KeyCode::Char(c) if !ctrl && !alt => self.insert_char(c),
+            // Letters typed with Option/AltGr (e.g. Polish ą, ł) can arrive with modifier
+            // flags set; Windows reports AltGr as Ctrl+Alt. ASCII with only Alt or Ctrl
+            // stays a shortcut.
+            KeyCode::Char(c) if (!ctrl && !alt) || (ctrl && alt) || !c.is_ascii() => {
+                self.insert_char(c);
+            }
             KeyCode::Left if ctrl || alt => self.word_left(),
             KeyCode::Right if ctrl || alt => self.word_right(),
             KeyCode::Left => self.left(),
@@ -628,6 +633,32 @@ mod tests {
         type_str(&mut e, "zażółć 日本");
         e.input(key(KeyCode::Backspace));
         assert_eq!(e.text(), "zażółć 日");
+    }
+
+    #[test]
+    fn accepts_letters_typed_with_option_or_altgr() {
+        let mut e = Editor::new(false);
+        e.input(KeyEvent::new(KeyCode::Char('ą'), KeyModifiers::ALT));
+        e.input(KeyEvent::new(
+            KeyCode::Char('ł'),
+            KeyModifiers::CONTROL | KeyModifiers::ALT,
+        ));
+        e.input(KeyEvent::new(
+            KeyCode::Char('@'),
+            KeyModifiers::CONTROL | KeyModifiers::ALT,
+        ));
+        assert_eq!(e.text(), "ął@");
+    }
+
+    #[test]
+    fn ascii_with_alt_or_ctrl_stays_a_shortcut() {
+        let mut e = Editor::new(false).with_text("one two");
+        e.input(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::ALT));
+        e.input(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::ALT));
+        e.input(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        assert_eq!(e.text(), "one two");
+        e.input(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+        assert_eq!(e.text(), "one ");
     }
 
     #[test]
