@@ -1,45 +1,52 @@
 mod account;
 mod app;
-mod cli;
 mod config;
 mod mail;
 mod ui;
 
 use anyhow::Result;
 use clap::Parser;
-use ratatui::crossterm::{
-    event::{DisableBracketedPaste, EnableBracketedPaste},
-    execute,
+use ratatui::{
+    DefaultTerminal,
+    crossterm::{
+        event::{DisableBracketedPaste, EnableBracketedPaste},
+        execute,
+    },
 };
 use ratatui_image::picker::Picker;
 
 use crate::account::store::Accounts;
-use crate::cli::{Cli, Commands};
+use crate::config::Settings;
+
+/// Accounts are managed inside the app; there is nothing to pass on the command line.
+#[derive(Parser)]
+#[command(version, about = "A terminal IMAP email client")]
+struct Cli {}
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    match Cli::parse().command {
-        Some(Commands::Account { command }) => cli::account::run(command).await,
-        None => run_tui().await,
-    }
-}
-
-async fn run_tui() -> Result<()> {
+    Cli::parse();
     let settings = config::load()?;
     let store = Accounts::load()?;
-    anyhow::ensure!(
-        !store.accounts.is_empty(),
-        "no accounts configured; run `neomail account add` first"
-    );
-    let active = store.default_index();
 
     let terminal = ratatui::init();
     let _ = execute!(std::io::stdout(), EnableBracketedPaste);
-
-    // Query the terminal for graphics support (kitty/sixel/iterm2); fall back to half-blocks.
-    let picker = Picker::from_query_stdio().unwrap_or_else(|_| Picker::from_fontsize((8, 16)));
-    let result = app::run(terminal, picker, store.accounts, active, settings).await;
+    let result = run(terminal, settings, store).await;
     let _ = execute!(std::io::stdout(), DisableBracketedPaste);
     ratatui::restore();
     result
+}
+
+async fn run(mut terminal: DefaultTerminal, settings: Settings, mut store: Accounts) -> Result<()> {
+    if store.accounts.is_empty() {
+        // First start: the account form runs on its own until one account is saved.
+        if !app::accounts::onboarding(&mut terminal, &settings.theme).await? {
+            return Ok(());
+        }
+        store = Accounts::load()?;
+    }
+
+    // Query the terminal for graphics support (kitty/sixel/iterm2); fall back to half-blocks.
+    let picker = Picker::from_query_stdio().unwrap_or_else(|_| Picker::from_fontsize((8, 16)));
+    app::run(terminal, picker, store, settings).await
 }

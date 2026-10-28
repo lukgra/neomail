@@ -109,8 +109,13 @@ pub fn draw_accounts(app: &mut App, f: &mut Frame, area: Rect) {
         .iter()
         .enumerate()
         .map(|(i, a)| {
-            let marker = if i == app.active { "*" } else { " " };
-            ListItem::new(format!("{marker} {}  ({})", a.name, a.username))
+            let marker = if i == app.active { ">" } else { " " };
+            let default = if app.default_account.as_deref() == Some(a.name.as_str()) {
+                "  (default)"
+            } else {
+                ""
+            };
+            ListItem::new(format!("{marker} {}  ({}){default}", a.name, a.username))
         })
         .collect();
     draw_list(f, area, "Accounts", items, &mut app.popup, &app.theme);

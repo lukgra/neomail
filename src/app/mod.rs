@@ -1,5 +1,6 @@
 //! Application state and the main event loop.
 
+pub mod accounts;
 mod actions;
 pub mod compose;
 mod input;
@@ -20,6 +21,7 @@ use ratatui_image::{picker::Picker, protocol::StatefulProtocol};
 use tokio::time::MissedTickBehavior;
 
 use crate::account::Account;
+use crate::account::store::Accounts;
 use crate::app::compose::Compose;
 use crate::app::temp_files::TempFiles;
 use std::collections::HashSet;
@@ -43,6 +45,8 @@ pub enum Mode {
     Attachments,
     Image,
     Accounts,
+    AccountForm,
+    ConfirmRemove,
     Compose,
     ConfirmDelete,
     Search,
@@ -81,6 +85,10 @@ pub struct App {
     pub headers: Vec<Header>,
     /// Indices into `headers` in display order (sorted and filtered).
     pub view: Vec<usize>,
+    /// Name of the account opened on start.
+    pub default_account: Option<String>,
+    pub wizard: Option<accounts::Wizard>,
+    pub pending_remove: Option<usize>,
     pub options: ViewOptions,
     pub behavior: Behavior,
     /// Selection within `view`.
@@ -124,8 +132,10 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(picker: Picker, accounts: Vec<Account>, active: usize, settings: Settings) -> Self {
-        let active = active.min(accounts.len().saturating_sub(1));
+    pub fn new(picker: Picker, store: Accounts, settings: Settings) -> Self {
+        let active = store.default_index();
+        let default_account = store.default;
+        let accounts = store.accounts;
         Self {
             accounts,
             active,
@@ -138,6 +148,9 @@ impl App {
             loaded: None,
             headers: vec![],
             view: vec![],
+            default_account,
+            wizard: None,
+            pending_remove: None,
             options: settings.view,
             behavior: settings.behavior,
             list: ListState::default(),
@@ -325,11 +338,10 @@ impl App {
 pub async fn run(
     mut term: DefaultTerminal,
     picker: Picker,
-    accounts: Vec<Account>,
-    active: usize,
+    store: Accounts,
     settings: Settings,
 ) -> Result<()> {
-    let mut app = App::new(picker, accounts, active, settings);
+    let mut app = App::new(picker, store, settings);
     let mut mail = mail::spawn(app.account().clone());
     let mut input = EventStream::new();
     let mut ticker = match app.behavior.refresh_interval {
@@ -366,6 +378,12 @@ pub async fn run(
                     None => std::future::pending::<()>().await,
                 }
             } => app.poll(),
+            msg = async {
+                match &mut app.wizard {
+                    Some(w) => w.next_msg().await,
+                    None => std::future::pending().await,
+                }
+            } => app.on_wizard_msg(msg),
             Some(e) = mail.events.recv() => {
                 app.on_event(e);
                 while let Ok(e) = mail.events.try_recv() {
@@ -374,7 +392,10 @@ pub async fn run(
             }
             ev = input.next() => match ev {
                 Some(Ok(TermEvent::Key(k))) if k.kind == KeyEventKind::Press => app.handle_key(k),
-                Some(Ok(TermEvent::Paste(text))) => app.handle_paste(&text),
+                Some(Ok(TermEvent::Paste(text))) => {
+                    app.handle_paste(&text);
+                    app.handle_wizard_paste(&text);
+                }
                 Some(Ok(_)) => {} // resize etc.: just redraw
                 Some(Err(e)) => return Err(e.into()),
                 None => break,
@@ -400,8 +421,10 @@ pub(crate) fn test_app() -> App {
     };
     App::new(
         Picker::from_fontsize((8, 16)),
-        vec![account],
-        0,
+        Accounts {
+            default: None,
+            accounts: vec![account],
+        },
         Settings::default(),
     )
 }

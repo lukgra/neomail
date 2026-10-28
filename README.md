@@ -4,32 +4,40 @@ A terminal IMAP email client built with [ratatui](https://ratatui.rs).
 
 ## Accounts
 
-Accounts are added with a CLI wizard that tests the login before saving.
+Accounts are added inside the app. On the first start neomail opens the
+account form; later, press `A` to open the account list and use:
+
+| Key | Action |
+|---|---|
+| `Enter` | switch to the account |
+| `a` | add an account |
+| `e` | edit the account (the name can't be changed) |
+| `d` | remove the account and its stored password |
+| `*` | open this account on start |
+
+Pick a provider and fill in the form; `Ctrl-S` tests the IMAP and SMTP logins
+and only saves if both work. The SMTP server is filled in for you (known for
+Gmail and Proton Bridge, otherwise guessed from the IMAP host, so
+`imap.example.org` becomes `smtp.example.org`), and you can change it. Editing
+an account lets you fix a wrong server later; leave the password empty to keep
+the current one.
+
 Two files live in `~/.config/neomail/` (or under `$XDG_CONFIG_HOME`):
 
 - `config.toml`: your settings (`[display]`, `[behavior]`, `[theme]`, `[keys]`). Edited by hand; neomail never rewrites it. Unknown keys and invalid values are reported at startup with the file and section.
 - `accounts.toml`: the account list and default account. Managed by neomail.
 
 `NEOMAIL_CONFIG` points at another `config.toml`; `accounts.toml` is then
-looked up next to it, and `neomail account list` prints its path. Accounts found
-in an older `config.toml`, or a config in the old platform-specific location, are
-copied over on first run. **Passwords are stored in the OS keychain**, never in
-files, so you only log in once.
-
-```sh
-neomail account add            # interactive; or --preset gmail|proton-bridge|generic
-neomail account list
-neomail account default <name> # account opened on start
-neomail account remove <name>  # also deletes the keychain entry
-```
+looked up next to it. Accounts found in an older `config.toml`, or a config in
+the old platform-specific location, are copied over on first run.
+**Passwords are stored in the OS keychain**, never in files, so you only log in
+once.
 
 | Provider | Notes |
 |----------|-------|
 | Gmail | `imap.gmail.com:993`. Needs 2-Step Verification and an **app password** (Google Account → Security → App passwords). |
 | Proton | Requires the [Proton Mail Bridge](https://proton.me/mail/bridge) app (paid plan) running locally. Use the IMAP username/password from the Bridge settings. The wizard shows the Bridge's self-signed certificate fingerprint and pins it. |
 | Other | Any IMAP server with TLS (993) or STARTTLS (143). |
-
-Inside the app press `A` to switch accounts.
 
 ## Message list
 
@@ -106,7 +114,7 @@ attachments; `Ctrl-X` drops them.
 Sending needs an outgoing (SMTP) server. Gmail and Proton Bridge are known;
 for anything else neomail guesses from the IMAP settings (`imap.example.org`
 becomes `smtp.example.org`, port 465). If the guess is wrong, the send error
-says so; set the right server with `neomail account smtp <name>`. For servers
+says so; fix the server by editing the account (`A`, then `e`). For servers
 that don't file sent mail themselves, a copy is saved to the Sent folder.
 
 The menu is configurable in `config.toml`:
@@ -162,8 +170,7 @@ very large folders.
 ## Run
 
 ```sh
-cargo run --release -- account add   # first time
-cargo run --release
+cargo run --release   # the first start asks for an account
 ```
 
 ## Layout
@@ -173,11 +180,12 @@ src/
   main.rs        entry point: config, worker, terminal setup
   account/       Account type, provider presets, accounts.toml store
     auth.rs        keychain password storage
+    setup.rs       validating the form, IMAP/SMTP/certificate checks
+    store.rs       accounts.toml
   config/        config.toml: [display], [behavior], [theme], [keys]; validated into `Settings`
     theme.rs       colour presets and overrides
     keys.rs        leader-key menu and bindings
     display.rs     list sort/filter options
-  cli/           clap commands and the `account` wizard
   mail/          IMAP layer (runs in a background task)
     client.rs      TLS / STARTTLS connect + login
     compose.rs     replies, forwards, address parsing, message building
@@ -192,7 +200,9 @@ src/
     mod.rs         App state, event handling, main loop
     input.rs       key bindings per mode
     actions.rs     operations: open, save attachment, browser, ...
+    accounts.rs    account list, add/edit form and its background checks
   ui/            pure rendering from App state
+    accounts.rs    account form
     editor.rs      the soft-wrapping text editor
     body.rs        HTML/text -> styled lines + link extraction
 ```

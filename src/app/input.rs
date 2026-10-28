@@ -30,6 +30,8 @@ impl App {
             Mode::Attachments => self.key_attachments(k.code),
             Mode::Image => self.key_image(k.code),
             Mode::Accounts => self.key_accounts(k.code),
+            Mode::AccountForm => self.key_wizard(k),
+            Mode::ConfirmRemove => self.key_confirm_remove(k),
         }
     }
 
@@ -213,19 +215,6 @@ impl App {
                     self.image_idx = i;
                     self.load_image(0);
                 }
-            }
-            _ => {}
-        }
-    }
-
-    fn key_accounts(&mut self, code: KeyCode) {
-        match code {
-            KeyCode::Esc | KeyCode::Char('q') => self.mode = Mode::List,
-            c if is_down(c) => self.popup.select_next(),
-            c if is_up(c) => self.popup.select_previous(),
-            KeyCode::Enter => {
-                let idx = self.popup.selected().unwrap_or(self.active);
-                self.switch_account(idx);
             }
             _ => {}
         }
