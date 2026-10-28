@@ -24,12 +24,14 @@ use crate::app::compose::Compose;
 use crate::app::temp_files::TempFiles;
 use std::collections::HashSet;
 
-use crate::compose::Kind;
-use crate::display::ViewOptions;
-use crate::editor::Editor;
-use crate::keys::{Key, Keymap};
+use crate::config::Settings;
+use crate::config::behavior::Behavior;
+use crate::config::display::ViewOptions;
+use crate::config::keys::{Key, Keymap};
+use crate::config::theme::Theme;
+use crate::mail::compose::Kind;
 use crate::mail::{self, Command, Event, Folder, Header, Mail, Role};
-use crate::theme::Theme;
+use crate::ui::editor::Editor;
 use crate::ui::{self, body::Rendered};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,6 +82,7 @@ pub struct App {
     /// Indices into `headers` in display order (sorted and filtered).
     pub view: Vec<usize>,
     pub options: ViewOptions,
+    pub behavior: Behavior,
     /// Selection within `view`.
     pub list: ListState,
     /// Whether older messages exist on the server beyond `headers`.
@@ -121,14 +124,7 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(
-        picker: Picker,
-        accounts: Vec<Account>,
-        active: usize,
-        options: ViewOptions,
-        theme: Theme,
-        keymap: Keymap,
-    ) -> Self {
+    pub fn new(picker: Picker, accounts: Vec<Account>, active: usize, settings: Settings) -> Self {
         let active = active.min(accounts.len().saturating_sub(1));
         Self {
             accounts,
@@ -142,7 +138,8 @@ impl App {
             loaded: None,
             headers: vec![],
             view: vec![],
-            options,
+            options: settings.view,
+            behavior: settings.behavior,
             list: ListState::default(),
             has_more: false,
             loading_more: false,
@@ -156,8 +153,8 @@ impl App {
             rendered: None,
             scroll: 0,
             popup: ListState::default(),
-            theme,
-            keymap,
+            theme: settings.theme,
+            keymap: settings.keymap,
             which: None,
             compose: None,
             pending_compose: None,
@@ -299,7 +296,7 @@ impl App {
         if self.loaded.as_deref() != Some(m.folder.as_str()) {
             return;
         }
-        if self.options.mark_read_on_open
+        if self.behavior.mark_read_on_open
             && let Some(h) = self.headers.iter_mut().find(|h| h.uid == m.uid)
             && !h.seen
         {
@@ -330,14 +327,12 @@ pub async fn run(
     picker: Picker,
     accounts: Vec<Account>,
     active: usize,
-    options: ViewOptions,
-    theme: Theme,
-    keymap: Keymap,
+    settings: Settings,
 ) -> Result<()> {
-    let mut app = App::new(picker, accounts, active, options, theme, keymap);
+    let mut app = App::new(picker, accounts, active, settings);
     let mut mail = mail::spawn(app.account().clone());
     let mut input = EventStream::new();
-    let mut ticker = match app.options.refresh_interval {
+    let mut ticker = match app.behavior.refresh_interval {
         0 => None,
         secs => {
             let period = Duration::from_secs(secs);
@@ -392,8 +387,6 @@ pub async fn run(
 #[cfg(test)]
 pub(crate) fn test_app() -> App {
     use crate::account::{Preset, Security};
-    use crate::keys::KeysConfig;
-    use crate::theme::ThemeConfig;
     let account = Account {
         name: "me".into(),
         host: "imap.example.org".into(),
@@ -409,8 +402,6 @@ pub(crate) fn test_app() -> App {
         Picker::from_fontsize((8, 16)),
         vec![account],
         0,
-        ViewOptions::default(),
-        Theme::from_config(&ThemeConfig::default()).unwrap(),
-        Keymap::from_config(&KeysConfig::default()).unwrap(),
+        Settings::default(),
     )
 }

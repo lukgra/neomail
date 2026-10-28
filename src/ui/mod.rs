@@ -2,6 +2,7 @@
 
 pub mod body;
 mod compose;
+pub mod editor;
 mod folders;
 mod image;
 mod messages;

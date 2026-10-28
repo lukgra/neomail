@@ -4,60 +4,44 @@ use std::str::FromStr;
 
 use anyhow::{Context, Result, bail};
 use ratatui::style::{Color, Modifier, Style};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 /// The `[theme]` table in `config.toml`. Every colour is optional and overrides the preset.
 ///
 /// Colours are `#rrggbb`, a 0-255 palette index, or an ANSI name such as `blue` or `lightcyan`.
 /// `bg`, `selection_bg` and `selection_fg` also accept `none`.
-#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ThemeConfig {
     /// Preset name, see `PRESETS`. Defaults to `default` (plain terminal colours).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub name: Option<String>,
     /// Background of the whole UI; `none` keeps the terminal's own (e.g. transparent).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub bg: Option<String>,
     /// Normal text.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub text: Option<String>,
     /// Hints, quotes and link numbers.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub text_dim: Option<String>,
     /// Unread counts and links.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub accent: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub border: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub border_focused: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub selection_bg: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub selection_fg: Option<String>,
     /// Code and preformatted text.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub code: Option<String>,
     /// Image placeholders in message bodies.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub image: Option<String>,
-}
-
-impl ThemeConfig {
-    pub fn is_empty(&self) -> bool {
-        self.name.is_none()
-            && self.bg.is_none()
-            && self.text.is_none()
-            && self.text_dim.is_none()
-            && self.accent.is_none()
-            && self.border.is_none()
-            && self.border_focused.is_none()
-            && self.selection_bg.is_none()
-            && self.selection_fg.is_none()
-            && self.code.is_none()
-            && self.image.is_none()
-    }
 }
 
 #[derive(Debug, Clone)]

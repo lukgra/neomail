@@ -6,8 +6,8 @@ use ratatui::{
     text::{Line, Span},
 };
 
+use crate::config::theme::Theme;
 use crate::mail::Mail;
-use crate::theme::Theme;
 
 pub struct Rendered {
     pub lines: Vec<Line<'static>>,
@@ -101,8 +101,8 @@ pub fn render(mail: &Mail, width: usize, theme: &Theme) -> Rendered {
 
 #[cfg(test)]
 mod tests {
+    use crate::config::theme::Theme;
     use crate::mail::Mail;
-    use crate::theme::Theme;
     use crate::ui::body::render;
 
     #[test]

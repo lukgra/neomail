@@ -6,8 +6,8 @@ use ratatui::{
 };
 
 use crate::app::App;
-use crate::keys::Key;
-use crate::theme::Theme;
+use crate::config::keys::Key;
+use crate::config::theme::Theme;
 
 fn popup_area(area: Rect, height: u16) -> Rect {
     let [a] = Layout::horizontal([Constraint::Percentage(80)])

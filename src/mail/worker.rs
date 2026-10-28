@@ -4,7 +4,7 @@ use secrecy::SecretString;
 use tokio::sync::mpsc;
 
 use crate::account::Account;
-use crate::auth;
+use crate::account::auth;
 use crate::mail::client::{self, Session};
 use crate::mail::error::{MailError, Result};
 use crate::mail::folders;

@@ -1,5 +1,7 @@
 //! Account definitions and provider presets. Secrets are never stored here.
 
+pub mod auth;
+pub mod store;
 use std::net::IpAddr;
 
 use clap::ValueEnum;
@@ -185,12 +187,12 @@ mod tests {
         let mut a = account("imap.example.org", 993, Security::Tls);
         a.smtp = Some(Smtp::guess(&a));
         a.display_name = Some("Me".into());
-        let text = toml::to_string_pretty(&crate::config::Config {
+        let text = toml::to_string_pretty(&store::Accounts {
             accounts: vec![a.clone()],
             ..Default::default()
         })
         .unwrap();
-        let back: crate::config::Config = toml::from_str(&text).unwrap();
+        let back: store::Accounts = toml::from_str(&text).unwrap();
         assert_eq!(back.accounts[0].smtp, a.smtp);
         assert_eq!(back.accounts[0].display_name.as_deref(), Some("Me"));
     }

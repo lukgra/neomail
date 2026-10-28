@@ -1,8 +1,8 @@
 //! Acting on messages: delete, archive, spam, flags, multi-select, search and new-mail polling.
 
 use crate::app::{App, Mode, PendingDelete};
-use crate::editor::Editor;
 use crate::mail::{Command, HEADER_PAGE, MailFlag, Role};
+use crate::ui::editor::Editor;
 
 /// The messages an action applies to.
 struct Targets {
@@ -344,7 +344,7 @@ impl App {
         let Some(folder) = self.loaded.clone() else {
             return;
         };
-        if self.options.refresh_interval == 0
+        if self.behavior.refresh_interval == 0
             || !self.outbox.is_empty()
             || self.loading_more
             || self.mode == Mode::Compose
@@ -378,7 +378,7 @@ impl App {
             } else {
                 format!("{new} new messages")
             });
-            self.ring = self.options.bell;
+            self.ring = self.behavior.bell;
         }
     }
 
@@ -685,7 +685,7 @@ mod tests {
     #[test]
     fn polling_is_off_when_the_interval_is_zero() {
         let mut app = mailbox("INBOX");
-        app.options.refresh_interval = 0;
+        app.behavior.refresh_interval = 0;
         app.poll();
         assert!(app.outbox.is_empty());
     }

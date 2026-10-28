@@ -3,8 +3,8 @@
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::app::{App, Mode};
-use crate::compose::Kind;
-use crate::keys::{Action, Key, Step};
+use crate::config::keys::{Action, Key, Step};
+use crate::mail::compose::Kind;
 
 /// Lines moved by page up/down in the reader.
 const PAGE: u16 = 15;
