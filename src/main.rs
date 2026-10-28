@@ -26,8 +26,8 @@ struct Cli {}
 #[tokio::main]
 async fn main() -> Result<()> {
     Cli::parse();
-    let settings = config::load()?;
-    let store = Accounts::load()?;
+    let settings: Settings = config::load()?;
+    let store: Accounts = Accounts::load()?;
 
     let terminal = ratatui::init();
     let _ = execute!(std::io::stdout(), EnableBracketedPaste);
