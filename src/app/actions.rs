@@ -35,13 +35,18 @@ impl App {
         self.mode = Mode::Accounts;
     }
 
-    /// Resets all per-account state; the run loop then starts a new worker.
+    /// Switches to another account; the run loop then starts a new worker.
     pub(super) fn switch_account(&mut self, idx: usize) {
         self.mode = Mode::List;
         if idx >= self.accounts.len() || idx == self.active {
             return;
         }
         self.active = idx;
+        self.reconnect();
+    }
+
+    /// Drops everything loaded from the current account and starts a fresh worker for it.
+    pub(super) fn reconnect(&mut self) {
         self.folders.clear();
         self.folder_state = ListState::default();
         self.loaded = None;

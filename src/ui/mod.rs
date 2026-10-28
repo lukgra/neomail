@@ -1,5 +1,6 @@
 //! Rendering. Each submodule draws one screen or widget from `App` state.
 
+pub mod accounts;
 pub mod body;
 mod compose;
 pub mod editor;
@@ -31,7 +32,18 @@ pub fn draw(app: &mut App, f: &mut Frame) {
         (m, _) => m,
     };
     match screen {
-        Mode::Folders | Mode::List | Mode::Accounts | Mode::ConfirmDelete | Mode::Search => {
+        Mode::AccountForm => {
+            let theme = app.theme.clone();
+            if let Some(w) = &mut app.wizard {
+                accounts::draw_form(f, w, &theme, main);
+            }
+        }
+        Mode::Folders
+        | Mode::List
+        | Mode::Accounts
+        | Mode::ConfirmRemove
+        | Mode::ConfirmDelete
+        | Mode::Search => {
             let [side, rest] = Layout::horizontal([
                 Constraint::Length(SIDEBAR_WIDTH),
                 Constraint::Min(MIN_LIST_WIDTH),
@@ -39,7 +51,7 @@ pub fn draw(app: &mut App, f: &mut Frame) {
             .areas(main);
             folders::draw(app, f, side);
             messages::draw(app, f, rest);
-            if app.mode == Mode::Accounts {
+            if matches!(app.mode, Mode::Accounts | Mode::ConfirmRemove) {
                 popups::draw_accounts(app, f, main);
             }
         }
@@ -70,6 +82,19 @@ pub fn draw(app: &mut App, f: &mut Frame) {
             "y delete | any other key cancels".into(),
         ];
         popups::draw_message(f, main, title, &lines, &app.theme);
+    }
+
+    if app.mode == Mode::ConfirmRemove
+        && let Some(i) = app.pending_remove
+        && let Some(a) = app.accounts.get(i)
+    {
+        let lines = [
+            a.name.clone(),
+            String::new(),
+            "Its saved password is deleted too. Your mail stays on the server.".to_owned(),
+            "y remove | any other key cancels".into(),
+        ];
+        popups::draw_message(f, main, "Remove this account?", &lines, &app.theme);
     }
 
     if let Some(prefix) = &app.which {
@@ -103,7 +128,9 @@ fn help_text(mode: Mode) -> &'static str {
     match mode {
         Mode::Folders => "j/k move  Enter open  Tab messages  q quit",
         Mode::List => "j/k move  Enter read  x select  / search  d delete  e archive  q quit",
-        Mode::Accounts => "j/k move  Enter switch account  q close",
+        Mode::Accounts => "j/k move  Enter switch  a add  e edit  d remove  * default  q close",
+        Mode::AccountForm => "Tab next  Left/Right change  Ctrl-S test and save  Esc cancel",
+        Mode::ConfirmRemove => "y remove  any other key cancel",
         Mode::Read => "j/k scroll  l links  a attach  d delete  e archive  m unread  q back",
         Mode::Links => "j/k move  Enter open link  q close",
         Mode::Attachments => "j/k move  Enter save to Downloads  v view image  q close",

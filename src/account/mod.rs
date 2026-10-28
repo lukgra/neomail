@@ -1,10 +1,10 @@
 //! Account definitions and provider presets. Secrets are never stored here.
 
 pub mod auth;
+pub mod setup;
 pub mod store;
 use std::net::IpAddr;
 
-use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,7 +107,7 @@ impl Smtp {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Preset {
     Gmail,
     ProtonBridge,
