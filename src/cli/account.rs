@@ -5,10 +5,10 @@ use std::io::{self, Write};
 use anyhow::{Context, Result};
 use secrecy::SecretString;
 
+use crate::account::auth;
+use crate::account::store::{self, Accounts};
 use crate::account::{Account, Preset, Security, Smtp};
-use crate::auth;
 use crate::cli::AccountCommand;
-use crate::config;
 use crate::mail::client;
 use crate::mail::smtp;
 use crate::mail::tls;
@@ -24,7 +24,7 @@ pub async fn run(command: AccountCommand) -> Result<()> {
 }
 
 async fn add(preset: Option<Preset>) -> Result<()> {
-    let mut config = config::load()?;
+    let mut config = Accounts::load()?;
     let preset = match preset {
         Some(p) => p,
         None => choose_preset()?,
@@ -101,7 +101,7 @@ async fn add(preset: Option<Preset>) -> Result<()> {
         .context("could not store the password in the system keychain")?;
     let name = account.name.clone();
     config.add(account)?;
-    config::save(&config)?;
+    config.save()?;
     println!("Saved account '{name}'. Run `neomail` to open it.");
     Ok(())
 }
@@ -189,7 +189,7 @@ async fn test_smtp(account: &Account, password: &SecretString) -> Result<()> {
 }
 
 async fn setup_smtp(name: &str) -> Result<()> {
-    let mut config = config::load()?;
+    let mut config = Accounts::load()?;
     let mut account = config
         .find(name)
         .cloned()
@@ -202,7 +202,7 @@ async fn setup_smtp(name: &str) -> Result<()> {
     if let Some(slot) = config.accounts.iter_mut().find(|a| a.name == name) {
         *slot = account;
     }
-    config::save(&config)?;
+    config.save()?;
     println!("Saved. Press space then c in neomail to write a message.");
     Ok(())
 }
@@ -243,8 +243,8 @@ fn ask_server() -> Result<(String, u16, Security)> {
 }
 
 fn list() -> Result<()> {
-    let config = config::load()?;
-    println!("Config: {}", config::path()?.display());
+    let config = Accounts::load()?;
+    println!("Config: {}", store::path()?.display());
     if config.accounts.is_empty() {
         println!("No accounts yet. Run `neomail account add`.");
         return Ok(());
@@ -277,9 +277,9 @@ fn list() -> Result<()> {
 }
 
 fn remove(name: &str) -> Result<()> {
-    let mut config = config::load()?;
+    let mut config = Accounts::load()?;
     let account = config.remove(name)?;
-    config::save(&config)?;
+    config.save()?;
     auth::delete_password(&account.name)
         .context("account removed, but its keychain entry could not be deleted")?;
     println!("Removed '{name}'.");
@@ -287,10 +287,10 @@ fn remove(name: &str) -> Result<()> {
 }
 
 fn set_default(name: &str) -> Result<()> {
-    let mut config = config::load()?;
+    let mut config = Accounts::load()?;
     anyhow::ensure!(config.find(name).is_some(), "no account named '{name}'");
     config.default = Some(name.to_owned());
-    config::save(&config)?;
+    config.save()?;
     println!("'{name}' will open on start.");
     Ok(())
 }

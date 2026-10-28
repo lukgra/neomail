@@ -6,24 +6,18 @@ use std::collections::BTreeMap;
 
 use anyhow::{Context, Result, bail};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 /// The `[keys]` table in `config.toml`.
-#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct KeysConfig {
     /// Key that opens the menu. Defaults to `space`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub leader: Option<String>,
     /// Key sequence (keys separated by spaces) -> action name, or `none` to unbind a default.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(default)]
     pub bindings: BTreeMap<String, String>,
-}
-
-impl KeysConfig {
-    pub fn is_empty(&self) -> bool {
-        self.leader.is_none() && self.bindings.is_empty()
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

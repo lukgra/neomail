@@ -8,7 +8,7 @@ use ratatui::{
 
 use crate::app::App;
 use crate::app::compose::{BODY, LABELS, Stage};
-use crate::compose::Kind;
+use crate::mail::compose::Kind;
 use crate::ui::popups;
 
 const LABEL_WIDTH: u16 = 9;

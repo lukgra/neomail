@@ -1,14 +1,8 @@
 mod account;
 mod app;
-mod auth;
 mod cli;
-mod compose;
 mod config;
-mod display;
-mod editor;
-mod keys;
 mod mail;
-mod theme;
 mod ui;
 
 use anyhow::Result;
@@ -19,6 +13,7 @@ use ratatui::crossterm::{
 };
 use ratatui_image::picker::Picker;
 
+use crate::account::store::Accounts;
 use crate::cli::{Cli, Commands};
 
 #[tokio::main]
@@ -30,30 +25,20 @@ async fn main() -> Result<()> {
 }
 
 async fn run_tui() -> Result<()> {
-    let config = config::load()?;
+    let settings = config::load()?;
+    let store = Accounts::load()?;
     anyhow::ensure!(
-        !config.accounts.is_empty(),
+        !store.accounts.is_empty(),
         "no accounts configured; run `neomail account add` first"
     );
-    let active = config.default_index();
-    let theme = theme::Theme::from_config(&config.theme)?;
-    let keymap = keys::Keymap::from_config(&config.keys)?;
+    let active = store.default_index();
 
     let terminal = ratatui::init();
     let _ = execute!(std::io::stdout(), EnableBracketedPaste);
 
     // Query the terminal for graphics support (kitty/sixel/iterm2); fall back to half-blocks.
     let picker = Picker::from_query_stdio().unwrap_or_else(|_| Picker::from_fontsize((8, 16)));
-    let result = app::run(
-        terminal,
-        picker,
-        config.accounts,
-        active,
-        config.display,
-        theme,
-        keymap,
-    )
-    .await;
+    let result = app::run(terminal, picker, store.accounts, active, settings).await;
     let _ = execute!(std::io::stdout(), DisableBracketedPaste);
     ratatui::restore();
     result

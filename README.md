@@ -5,11 +5,16 @@ A terminal IMAP email client built with [ratatui](https://ratatui.rs).
 ## Accounts
 
 Accounts are added with a CLI wizard that tests the login before saving.
-The account list lives in `~/.config/neomail/config.toml` (or under
-`$XDG_CONFIG_HOME`; `NEOMAIL_CONFIG` points at another file, and
-`neomail account list` prints the path in use). A config from the old
-platform-specific location is copied over on first run; **passwords are stored in the OS keychain**, never in files, so you only
-log in once.
+Two files live in `~/.config/neomail/` (or under `$XDG_CONFIG_HOME`):
+
+- `config.toml`: your settings (`[display]`, `[behavior]`, `[theme]`, `[keys]`). Edited by hand; neomail never rewrites it. Unknown keys and invalid values are reported at startup with the file and section.
+- `accounts.toml`: the account list and default account. Managed by neomail.
+
+`NEOMAIL_CONFIG` points at another `config.toml`; `accounts.toml` is then
+looked up next to it, and `neomail account list` prints its path. Accounts found
+in an older `config.toml`, or a config in the old platform-specific location, are
+copied over on first run. **Passwords are stored in the OS keychain**, never in
+files, so you only log in once.
 
 ```sh
 neomail account add            # interactive; or --preset gmail|proton-bridge|generic
@@ -62,7 +67,7 @@ menu (`space d`, `space D`, `space e`, `space !`, `space m`, `space *`, `space /
 `space v f` shows starred mail only.
 
 Opening a message marks it read; press `m` to mark it unread again. Set
-`mark_read_on_open = false` under `[display]` to stop that.
+`mark_read_on_open = false` under `[behavior]` to stop that.
 
 **Search** looks in the open folder on the server. Plain words match From, To
 or Subject; add `from:`, `to:`, `subject:` or `body:` to narrow it, and
@@ -71,10 +76,10 @@ terms must match, e.g. `from:ann invoice since:2026-01-01`. Quote phrases:
 `body:"big cat"`. Searching message bodies can be slow on some servers.
 
 **New mail** is checked every 60 seconds (a cheap server query; the list only
-reloads when something changed). Configure it under `[display]`:
+reloads when something changed). Configure it under `[behavior]`:
 
 ```toml
-[display]
+[behavior]
 refresh_interval = 60    # seconds, 0 turns it off
 bell = false             # ring the terminal bell on new mail
 mark_read_on_open = true
@@ -166,18 +171,17 @@ cargo run --release
 ```
 src/
   main.rs        entry point: config, worker, terminal setup
-  account.rs     Account type and provider presets
-  config.rs      config file (accounts, display defaults, theme)
-  theme.rs       colour presets and overrides
-  keys.rs        leader-key menu and bindings
-  compose.rs     replies, forwards, address parsing, message building
-  editor.rs      the soft-wrapping text editor
-  mail/smtp.rs   sending
-  display.rs     list sort/filter options
-  auth.rs        keychain password storage
+  account/       Account type, provider presets, accounts.toml store
+    auth.rs        keychain password storage
+  config/        config.toml: [display], [behavior], [theme], [keys]; validated into `Settings`
+    theme.rs       colour presets and overrides
+    keys.rs        leader-key menu and bindings
+    display.rs     list sort/filter options
   cli/           clap commands and the `account` wizard
   mail/          IMAP layer (runs in a background task)
     client.rs      TLS / STARTTLS connect + login
+    compose.rs     replies, forwards, address parsing, message building
+    smtp.rs        sending
     error.rs       MailError (thiserror)
     tls.rs         public-root or pinned-certificate trust
     folders.rs     folder listing, UTF-7 decoding, roles
@@ -189,6 +193,7 @@ src/
     input.rs       key bindings per mode
     actions.rs     operations: open, save attachment, browser, ...
   ui/            pure rendering from App state
+    editor.rs      the soft-wrapping text editor
     body.rs        HTML/text -> styled lines + link extraction
 ```
 

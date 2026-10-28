@@ -1,6 +1,7 @@
 //! IMAP access. Nothing is written to disk: bodies live in memory until dropped.
 
 pub mod client;
+pub mod compose;
 mod error;
 mod folders;
 mod messages;

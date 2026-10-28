@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use ratatui::widgets::ListState;
 
 use crate::app::{App, Mode};
-use crate::display::ViewOptions;
+use crate::config::display::ViewOptions;
 use crate::mail::Command;
 
 impl App {
@@ -119,7 +119,7 @@ impl App {
         };
         let uid = h.uid;
         self.status = "loading...".into();
-        let mark_read = self.options.mark_read_on_open;
+        let mark_read = self.behavior.mark_read_on_open;
         self.outbox.push(Command::FetchMail {
             folder,
             uid,

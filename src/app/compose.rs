@@ -3,9 +3,9 @@
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::app::{App, Mode};
-use crate::compose::{self, Draft, Kind, Sender};
-use crate::editor::Editor;
+use crate::mail::compose::{self, Draft, Kind, Sender};
 use crate::mail::{Attachment, Command, Mail, Outgoing, Role};
+use crate::ui::editor::Editor;
 
 pub const LABELS: [&str; 5] = ["To:", "Cc:", "Bcc:", "Subject:", "Attach:"];
 pub const ATTACH: usize = 4;

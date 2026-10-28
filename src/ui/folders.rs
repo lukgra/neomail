@@ -7,8 +7,8 @@ use ratatui::{
 };
 
 use crate::app::{App, Mode};
+use crate::config::theme::Theme;
 use crate::mail::Folder;
-use crate::theme::Theme;
 
 pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
     let width = area.width.saturating_sub(2) as usize;
