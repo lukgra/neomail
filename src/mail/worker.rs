@@ -5,10 +5,10 @@ use tokio::sync::mpsc;
 
 use crate::account::Account;
 use crate::account::auth;
-use crate::mail::client::{self, Session};
 use crate::mail::error::{MailError, Result};
-use crate::mail::folders;
-use crate::mail::messages::{self, FolderIndex};
+use crate::mail::imap::client::{self, Session};
+use crate::mail::imap::folders;
+use crate::mail::imap::messages::{self, FolderIndex};
 use crate::mail::model::{Command, Event, Outgoing};
 use crate::mail::smtp;
 
@@ -43,11 +43,11 @@ async fn run(account: Account, mut rx: mpsc::Receiver<Command>, tx: mpsc::Sender
                 );
                 execute(&account, &mut session, &mut index, &cmd)
                     .await
-                    .unwrap_or_else(|e| {
+                    .unwrap_or_else(|error| {
                         if action {
-                            Event::ActionFailed(e)
+                            Event::ActionFailed(error)
                         } else {
-                            Event::Error(e)
+                            Event::Error(error)
                         }
                     })
             }
@@ -56,8 +56,8 @@ async fn run(account: Account, mut rx: mpsc::Receiver<Command>, tx: mpsc::Sender
             break; // UI is gone
         }
     }
-    if let Some(mut s) = session {
-        let _ = s.logout().await;
+    if let Some(mut session) = session {
+        let _ = session.logout().await;
     }
 }
 
@@ -73,18 +73,18 @@ async fn send(
         smtp::send(account, &password, &out.from, &out.recipients, &out.raw).await
     }
     .await;
-    if let Err(e) = submitted {
-        let e = match (&e, &account.smtp) {
+    if let Err(error) = submitted {
+        let error = match (&error, &account.smtp) {
             (MailError::Smtp(_) | MailError::Connect(_), None) => {
-                let s = account.outgoing();
+                let outgoing = account.outgoing();
                 MailError::Smtp(format!(
-                    "{e} (no outgoing server configured, tried {}:{}; set it with `neomail account smtp {}`)",
-                    s.host, s.port, account.name
+                    "{error} (no outgoing server configured, tried {}:{}; set it with `neomail account smtp {}`)",
+                    outgoing.host, outgoing.port, account.name
                 ))
             }
-            _ => e,
+            _ => error,
         };
-        return Event::SendFailed(e);
+        return Event::SendFailed(error);
     }
     let warning = match out.save_to {
         Some(folder) => {
@@ -95,7 +95,7 @@ async fn send(
             execute(account, session, index, &cmd)
                 .await
                 .err()
-                .map(|e| format!("sent, but could not save a copy to Sent: {e}"))
+                .map(|error| format!("sent, but could not save a copy to Sent: {error}"))
         }
         None => None,
     };
@@ -112,12 +112,12 @@ async fn load_password(account: &Account) -> Result<SecretString> {
     let name = account.name.clone();
     tokio::task::spawn_blocking(move || auth::get_password(&name))
         .await
-        .map_err(|e| MailError::Credentials(e.to_string()))?
-        .map_err(|e| {
+        .map_err(|error| MailError::Credentials(error.to_string()))?
+        .map_err(|error| {
             MailError::Credentials(format!(
                 "no usable password for '{}': {}",
                 account.name,
-                auth::explain(&e)
+                auth::explain(&error)
             ))
         })
 }
@@ -130,32 +130,32 @@ async fn execute(
     index: &mut Option<FolderIndex>,
     cmd: &Command,
 ) -> Result<Event> {
-    let mut s = match session.take() {
-        Some(s) => s,
+    let mut active = match session.take() {
+        Some(existing) => existing,
         None => establish(account).await?,
     };
-    match handle(&mut s, index, cmd).await {
+    match handle(&mut active, index, cmd).await {
         Ok(evt) => {
-            *session = Some(s);
+            *session = Some(active);
             Ok(evt)
         }
-        Err(e) if e.is_connection_lost() => {
+        Err(error) if error.is_connection_lost() => {
             let mut fresh = establish(account).await?;
             let evt = handle(&mut fresh, index, cmd).await?;
             *session = Some(fresh);
             Ok(evt)
         }
-        Err(e) => {
-            *session = Some(s);
-            Err(e)
+        Err(error) => {
+            *session = Some(active);
+            Err(error)
         }
     }
 }
 
 /// Drops removed messages from the cached folder index so later pages stay consistent.
 fn forget(index: &mut Option<FolderIndex>, folder: &str, uids: &[u32]) {
-    if let Some(i) = index.as_mut().filter(|i| i.folder == folder) {
-        i.uids.retain(|u| !uids.contains(u));
+    if let Some(cached) = index.as_mut().filter(|cached| cached.folder == folder) {
+        cached.uids.retain(|uid| !uids.contains(uid));
     }
 }
 
@@ -167,12 +167,12 @@ async fn handle(
     Ok(match cmd {
         Command::ListFolders => Event::Folders(folders::list_folders(session).await?),
         Command::FetchHeaders { folder, page } => {
-            let p = messages::fetch_headers(session, index, folder, *page).await?;
+            let header_page = messages::fetch_headers(session, index, folder, *page).await?;
             Event::Headers {
                 folder: folder.clone(),
                 page: *page,
-                headers: p.headers,
-                has_more: p.has_more,
+                headers: header_page.headers,
+                has_more: header_page.has_more,
             }
         }
         Command::Send(_) => unreachable!("sends are handled before reaching the IMAP session"),
@@ -205,12 +205,12 @@ async fn handle(
             }
         }
         Command::Search { folder, query } => {
-            let p = messages::search(session, index, folder, query).await?;
+            let header_page = messages::search(session, index, folder, query).await?;
             Event::Headers {
                 folder: folder.clone(),
                 page: 0,
-                headers: p.headers,
-                has_more: p.has_more,
+                headers: header_page.headers,
+                has_more: header_page.has_more,
             }
         }
         Command::Append { folder, raw } => {

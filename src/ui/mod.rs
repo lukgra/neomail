@@ -1,14 +1,8 @@
-//! Rendering. Each submodule draws one screen or widget from `App` state.
+//! Rendering, purely from `App` state. `screens` draws one screen per mode; `widgets`
+//! holds the pieces they share (text editor, message body, popups).
 
-pub mod accounts;
-pub mod body;
-mod compose;
-pub mod editor;
-mod folders;
-mod image;
-mod messages;
-mod popups;
-mod reader;
+pub mod screens;
+pub mod widgets;
 
 use ratatui::{
     Frame,
@@ -18,24 +12,27 @@ use ratatui::{
 };
 
 use crate::app::{App, Mode};
+use crate::ui::screens::{accounts, compose, folders, image, messages, reader};
+use crate::ui::widgets::popups;
 
 const SIDEBAR_WIDTH: u16 = 26;
 const MIN_LIST_WIDTH: u16 = 20;
 
-pub fn draw(app: &mut App, f: &mut Frame) {
-    f.render_widget(Block::new().style(app.theme.base()), f.area());
-    let [main, bar] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(f.area());
+pub fn draw(app: &mut App, frame: &mut Frame) {
+    frame.render_widget(Block::new().style(app.settings.theme.base()), frame.area());
+    let [main, bar] =
+        Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(frame.area());
     // The delete confirmation is drawn over whichever screen it was opened from.
     let screen = match (app.mode, &app.pending_delete) {
-        (Mode::ConfirmDelete, Some(p)) => p.return_to,
+        (Mode::ConfirmDelete, Some(pending)) => pending.return_to,
         (Mode::ConfirmDelete, None) => Mode::List,
-        (m, _) => m,
+        (mode, _) => mode,
     };
     match screen {
         Mode::AccountForm => {
-            let theme = app.theme.clone();
-            if let Some(w) = &mut app.wizard {
-                accounts::draw_form(f, w, &theme, main);
+            let theme = app.settings.theme.clone();
+            if let Some(wizard) = &mut app.accounts.wizard {
+                accounts::draw_form(frame, wizard, &theme, main);
             }
         }
         Mode::Folders
@@ -49,69 +46,75 @@ pub fn draw(app: &mut App, f: &mut Frame) {
                 Constraint::Min(MIN_LIST_WIDTH),
             ])
             .areas(main);
-            folders::draw(app, f, side);
-            messages::draw(app, f, rest);
+            folders::draw(app, frame, side);
+            messages::draw(app, frame, rest);
             if matches!(app.mode, Mode::Accounts | Mode::ConfirmRemove) {
-                popups::draw_accounts(app, f, main);
+                popups::draw_accounts(app, frame, main);
             }
         }
-        Mode::Image => image::draw(app, f, main),
-        Mode::Compose => compose::draw(app, f, main),
+        Mode::Image => image::draw(app, frame, main),
+        Mode::Compose => compose::draw(app, frame, main),
         Mode::Read | Mode::Links | Mode::Attachments => {
-            reader::draw(app, f, main);
+            reader::draw(app, frame, main);
             match app.mode {
-                Mode::Links => popups::draw_links(app, f, main),
-                Mode::Attachments => popups::draw_attachments(app, f, main),
+                Mode::Links => popups::draw_links(app, frame, main),
+                Mode::Attachments => popups::draw_attachments(app, frame, main),
                 _ => {}
             }
         }
     }
 
     if app.mode == Mode::ConfirmDelete
-        && let Some(p) = &app.pending_delete
+        && let Some(pending) = &app.pending_delete
     {
-        let (title, note) = if p.dest.is_some() {
+        let (title, note) = if pending.dest.is_some() {
             ("Delete this message?", "It will be moved to Trash.")
         } else {
             ("Delete permanently?", "This cannot be undone.")
         };
         let lines = [
-            p.label.clone(),
+            pending.label.clone(),
             String::new(),
             note.to_owned(),
             "y delete | any other key cancels".into(),
         ];
-        popups::draw_message(f, main, title, &lines, &app.theme);
+        popups::draw_message(frame, main, title, &lines, &app.settings.theme);
     }
 
     if app.mode == Mode::ConfirmRemove
-        && let Some(i) = app.pending_remove
-        && let Some(a) = app.accounts.get(i)
+        && let Some(index) = app.accounts.pending_remove
+        && let Some(account) = app.accounts.list.get(index)
     {
         let lines = [
-            a.name.clone(),
+            account.name.clone(),
             String::new(),
             "Its saved password is deleted too. Your mail stays on the server.".to_owned(),
             "y remove | any other key cancels".into(),
         ];
-        popups::draw_message(f, main, "Remove this account?", &lines, &app.theme);
+        popups::draw_message(
+            frame,
+            main,
+            "Remove this account?",
+            &lines,
+            &app.settings.theme,
+        );
     }
 
     if let Some(prefix) = &app.which {
-        popups::draw_which_key(app, prefix, f, main);
+        popups::draw_which_key(app, prefix, frame, main);
     }
 
     if app.mode == Mode::Search
-        && let Some(input) = &mut app.search_input
+        && let Some(input) = &mut app.messages.search_input
     {
         let width = bar.width.saturating_sub(10).max(1);
         let view = input.view(width, 1);
         let line = Line::from(vec![
-            Span::styled("search: ", app.theme.accent()),
+            Span::styled("search: ", app.settings.theme.accent()),
             Span::raw(view.lines.concat()),
         ]);
-        f.render_widget(Paragraph::new(line), bar);
-        f.set_cursor_position((bar.x + 8 + view.cursor.0, bar.y));
+        frame.render_widget(Paragraph::new(line), bar);
+        frame.set_cursor_position((bar.x + 8 + view.cursor.0, bar.y));
         return;
     }
 
@@ -121,7 +124,7 @@ pub fn draw(app: &mut App, f: &mut Frame) {
     } else {
         format!("{}  |  {help}", app.status)
     };
-    f.render_widget(Paragraph::new(text).style(app.theme.dim()), bar);
+    frame.render_widget(Paragraph::new(text).style(app.settings.theme.dim()), bar);
 }
 
 fn help_text(mode: Mode) -> &'static str {

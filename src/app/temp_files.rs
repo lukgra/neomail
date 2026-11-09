@@ -13,8 +13,8 @@ impl TempFiles {
 
 impl Drop for TempFiles {
     fn drop(&mut self) {
-        for p in &self.0 {
-            let _ = std::fs::remove_file(p);
+        for path in &self.0 {
+            let _ = std::fs::remove_file(path);
         }
     }
 }

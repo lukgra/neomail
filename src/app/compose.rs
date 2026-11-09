@@ -5,7 +5,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use crate::app::{App, Mode};
 use crate::mail::compose::{self, Draft, Kind, Sender};
 use crate::mail::{Attachment, Command, Mail, Outgoing, Role};
-use crate::ui::editor::Editor;
+use crate::ui::widgets::editor::Editor;
 
 pub const LABELS: [&str; 5] = ["To:", "Cc:", "Bcc:", "Subject:", "Attach:"];
 pub const ATTACH: usize = 4;
@@ -55,7 +55,7 @@ impl Compose {
             Kind::New | Kind::Forward => 0,
             Kind::Reply | Kind::ReplyAll => BODY,
         };
-        let mut c = Compose {
+        let mut composer = Compose {
             fields,
             body: Editor::new(true).with_text(&draft.body),
             focus,
@@ -70,19 +70,19 @@ impl Compose {
             ready: None,
             initial: String::new(),
         };
-        c.initial = c.fingerprint();
-        c
+        composer.initial = composer.fingerprint();
+        composer
     }
 
     fn fingerprint(&self) -> String {
-        let mut s = String::new();
-        for f in &self.fields {
-            s.push_str(&f.text());
-            s.push('\u{1}');
+        let mut text = String::new();
+        for field in &self.fields {
+            text.push_str(&field.text());
+            text.push('\u{1}');
         }
-        s.push_str(&self.body.text());
-        s.push(if self.keep_carried { '1' } else { '0' });
-        s
+        text.push_str(&self.body.text());
+        text.push(if self.keep_carried { '1' } else { '0' });
+        text
     }
 
     fn is_dirty(&self) -> bool {
@@ -107,30 +107,33 @@ impl Compose {
         }
     }
 
-    pub fn editor(&mut self, i: usize) -> &mut Editor {
-        if i == BODY {
+    pub fn editor(&mut self, index: usize) -> &mut Editor {
+        if index == BODY {
             &mut self.body
         } else {
-            &mut self.fields[i]
+            &mut self.fields[index]
         }
     }
 }
 
 impl App {
     fn sender(&self) -> Sender {
-        let a = self.account();
+        let account = self.account();
         Sender {
-            name: a.display_name.clone().filter(|n| !n.trim().is_empty()),
-            email: a.sender_email().to_owned(),
+            name: account
+                .display_name
+                .clone()
+                .filter(|name| !name.trim().is_empty()),
+            email: account.sender_email().to_owned(),
         }
     }
 
     pub(super) fn start_compose(&mut self, kind: Kind, mail: Option<&Mail>) {
         let draft = match (kind, mail) {
             (Kind::New, _) | (_, None) => Draft::default(),
-            (k, Some(m)) => {
-                let a = self.account();
-                compose::draft_for(k, m, &[a.sender_email(), &a.username])
+            (kind, Some(original)) => {
+                let account = self.account();
+                compose::draft_for(kind, original, &[account.sender_email(), &account.username])
             }
         };
         let kind = if mail.is_none() { Kind::New } else { kind };
@@ -147,8 +150,8 @@ impl App {
     /// Replies to / forwards the open message, or the one under the list cursor.
     pub(super) fn compose_from_selection(&mut self, kind: Kind) {
         match self.mode {
-            Mode::Read if self.mail.is_some() => {
-                let mail = self.mail.clone();
+            Mode::Read if self.reader.mail.is_some() => {
+                let mail = self.reader.mail.clone();
                 self.start_compose(kind, mail.as_ref());
             }
             Mode::List if self.selected_header().is_some() => {
@@ -160,27 +163,27 @@ impl App {
     }
 
     pub(super) fn handle_paste(&mut self, text: &str) {
-        if let Some(c) = &mut self.compose
+        if let Some(composer) = &mut self.compose
             && self.mode == Mode::Compose
-            && c.stage == Stage::Editing
+            && composer.stage == Stage::Editing
         {
-            let focus = c.focus;
-            c.editor(focus).insert_str(text);
+            let focus = composer.focus;
+            composer.editor(focus).insert_str(text);
         }
     }
 
-    pub(super) fn key_compose(&mut self, k: KeyEvent) {
-        let Some(stage) = self.compose.as_ref().map(|c| c.stage) else {
+    pub(super) fn key_compose(&mut self, key_event: KeyEvent) {
+        let Some(stage) = self.compose.as_ref().map(|composer| composer.stage) else {
             self.mode = Mode::List;
             return;
         };
         match stage {
-            Stage::Editing => self.key_compose_editing(k),
-            Stage::ConfirmSend => match k.code {
+            Stage::Editing => self.key_compose_editing(key_event),
+            Stage::ConfirmSend => match key_event.code {
                 KeyCode::Enter | KeyCode::Char('y') => self.send_composed(),
                 _ => self.set_stage(Stage::Editing),
             },
-            Stage::ConfirmDiscard => match k.code {
+            Stage::ConfirmDiscard => match key_event.code {
                 KeyCode::Char('y') | KeyCode::Enter => self.close_compose(),
                 _ => self.set_stage(Stage::Editing),
             },
@@ -189,52 +192,56 @@ impl App {
     }
 
     fn set_stage(&mut self, stage: Stage) {
-        if let Some(c) = &mut self.compose {
-            c.stage = stage;
+        if let Some(composer) = &mut self.compose {
+            composer.stage = stage;
         }
     }
 
-    fn key_compose_editing(&mut self, k: KeyEvent) {
-        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
-        let Some(c) = &mut self.compose else { return };
-        let in_header = c.focus < BODY;
-        match k.code {
+    fn key_compose_editing(&mut self, key_event: KeyEvent) {
+        let ctrl = key_event.modifiers.contains(KeyModifiers::CONTROL);
+        let Some(composer) = &mut self.compose else {
+            return;
+        };
+        let in_header = composer.focus < BODY;
+        match key_event.code {
             KeyCode::Char('s') if ctrl => self.confirm_send(),
             KeyCode::Esc => {
-                if c.is_dirty() {
-                    c.stage = Stage::ConfirmDiscard;
+                if composer.is_dirty() {
+                    composer.stage = Stage::ConfirmDiscard;
                 } else {
                     self.close_compose();
                 }
             }
-            KeyCode::Char('x') if ctrl && !c.carried.is_empty() => {
-                c.keep_carried = !c.keep_carried;
+            KeyCode::Char('x') if ctrl && !composer.carried.is_empty() => {
+                composer.keep_carried = !composer.keep_carried;
             }
-            KeyCode::Tab if c.focus == ATTACH => {
-                let note = complete_attach(&mut c.fields[ATTACH]);
+            KeyCode::Tab if composer.focus == ATTACH => {
+                let note = complete_attach(&mut composer.fields[ATTACH]);
                 match note {
                     Some(note) => self.status = note,
-                    None => c.focus = BODY,
+                    None => composer.focus = BODY,
                 }
             }
-            KeyCode::BackTab => c.focus = c.focus.saturating_sub(1),
-            KeyCode::Tab | KeyCode::Enter | KeyCode::Down if in_header => c.focus += 1,
-            KeyCode::Up if in_header => c.focus = c.focus.saturating_sub(1),
+            KeyCode::BackTab => composer.focus = composer.focus.saturating_sub(1),
+            KeyCode::Tab | KeyCode::Enter | KeyCode::Down if in_header => composer.focus += 1,
+            KeyCode::Up if in_header => composer.focus = composer.focus.saturating_sub(1),
             _ => {
-                let focus = c.focus;
-                c.editor(focus).input(k);
+                let focus = composer.focus;
+                composer.editor(focus).input(key_event);
             }
         }
     }
 
     fn confirm_send(&mut self) {
         let sender = self.sender();
-        let Some(c) = &mut self.compose else { return };
-        let mut draft = c.draft();
+        let Some(composer) = &mut self.compose else {
+            return;
+        };
+        let mut draft = composer.draft();
         let files = match compose::load_attachments(&draft.attach) {
-            Ok(f) => f,
-            Err(e) => {
-                self.status = format!("attachment: {e}");
+            Ok(loaded) => loaded,
+            Err(error) => {
+                self.status = format!("attachment: {error}");
                 return;
             }
         };
@@ -251,7 +258,13 @@ impl App {
                 if !attachments.is_empty() {
                     let names: Vec<String> = attachments
                         .iter()
-                        .map(|a| format!("{} ({})", a.name, compose::human_size(a.data.len())))
+                        .map(|attachment| {
+                            format!(
+                                "{} ({})",
+                                attachment.name,
+                                compose::human_size(attachment.data.len())
+                            )
+                        })
                         .collect();
                     summary.push(format!("Attachments: {}", names.join(", ")));
                 }
@@ -261,14 +274,14 @@ impl App {
                         compose::human_size(out.raw.len())
                     ));
                 }
-                if c.body.is_blank() {
+                if composer.body.is_blank() {
                     summary.push("The message is empty.".into());
                 }
-                c.summary = summary;
-                c.ready = Some(out);
-                c.stage = Stage::ConfirmSend;
+                composer.summary = summary;
+                composer.ready = Some(out);
+                composer.stage = Stage::ConfirmSend;
             }
-            Err(e) => self.status = e,
+            Err(error) => self.status = error,
         }
     }
 
@@ -277,23 +290,30 @@ impl App {
             .account()
             .outgoing()
             .save_to_sent
-            .then(|| self.folders.iter().find(|f| f.role == Role::Sent))
+            .then(|| {
+                self.folders
+                    .items
+                    .iter()
+                    .find(|folder| folder.role == Role::Sent)
+            })
             .flatten()
-            .map(|f| f.name.clone());
-        let Some(c) = &mut self.compose else { return };
-        let Some(mut out) = c.ready.take() else {
-            c.stage = Stage::Editing;
+            .map(|folder| folder.name.clone());
+        let Some(composer) = &mut self.compose else {
+            return;
+        };
+        let Some(mut out) = composer.ready.take() else {
+            composer.stage = Stage::Editing;
             return;
         };
         out.save_to = save_to;
-        c.stage = Stage::Sending;
+        composer.stage = Stage::Sending;
         self.outbox.push(Command::Send(out));
         self.status = "sending...".into();
     }
 
     pub(super) fn close_compose(&mut self) {
-        if let Some(c) = self.compose.take() {
-            self.mode = c.return_to;
+        if let Some(composer) = self.compose.take() {
+            self.mode = composer.return_to;
         } else {
             self.mode = Mode::List;
         }
@@ -346,12 +366,12 @@ mod tests {
 
     fn screen(app: &mut App) -> String {
         let mut term = Terminal::new(TestBackend::new(80, 20)).unwrap();
-        term.draw(|f| crate::ui::draw(app, f)).unwrap();
+        term.draw(|frame| crate::ui::draw(app, frame)).unwrap();
         let buf = term.backend().buffer().clone();
         (0..buf.area.height)
-            .map(|y| {
+            .map(|row| {
                 (0..buf.area.width)
-                    .map(|x| buf[(x, y)].symbol().to_string())
+                    .map(|column| buf[(column, row)].symbol().to_string())
                     .collect::<String>()
             })
             .collect::<Vec<_>>()
@@ -362,9 +382,9 @@ mod tests {
         app.handle_key(KeyEvent::new(code, KeyModifiers::NONE));
     }
 
-    fn type_text(app: &mut App, s: &str) {
-        for c in s.chars() {
-            press(app, KeyCode::Char(c));
+    fn type_text(app: &mut App, text: &str) {
+        for character in text.chars() {
+            press(app, KeyCode::Char(character));
         }
     }
 
@@ -392,8 +412,8 @@ mod tests {
         assert!(screen(&mut app).contains("Send this message?"));
         press(&mut app, KeyCode::Enter);
         assert_eq!(app.compose.as_ref().unwrap().stage, Stage::Sending);
-        let sent = app.outbox.iter().find_map(|c| match c {
-            Command::Send(o) => Some(o.clone()),
+        let sent = app.outbox.iter().find_map(|command| match command {
+            Command::Send(outbound) => Some(outbound.clone()),
             _ => None,
         });
         let sent = sent.expect("send command queued");
@@ -423,7 +443,7 @@ mod tests {
     #[test]
     fn composes_without_explicit_smtp_settings() {
         let mut app = app();
-        app.accounts[0].smtp = None;
+        app.accounts.list[0].smtp = None;
         app.start_compose(Kind::New, None);
         assert_eq!(app.mode, Mode::Compose);
         assert_eq!(app.account().outgoing().host, "smtp.example.org");
@@ -445,7 +465,7 @@ mod tests {
     fn reply_from_the_list_opens_compose_when_the_mail_arrives() {
         use crate::mail::{Addr, Mail, ReplyInfo};
         let mut app = app();
-        app.loaded = Some("INBOX".into());
+        app.folders.loaded = Some("INBOX".into());
         app.pending_compose = Some(Kind::Reply);
         app.on_mail(Mail {
             folder: "INBOX".into(),
@@ -467,11 +487,11 @@ mod tests {
             },
         });
         assert_eq!(app.mode, Mode::Compose);
-        let c = app.compose.as_ref().unwrap();
-        assert_eq!(c.fields[0].text(), "Ann <ann@x.org>");
-        assert_eq!(c.fields[3].text(), "Re: Lunch?");
-        assert_eq!(c.focus, BODY);
-        assert!(c.body.text().contains("> hi"));
+        let composer = app.compose.as_ref().unwrap();
+        assert_eq!(composer.fields[0].text(), "Ann <ann@x.org>");
+        assert_eq!(composer.fields[3].text(), "Re: Lunch?");
+        assert_eq!(composer.focus, BODY);
+        assert!(composer.body.text().contains("> hi"));
     }
 
     #[test]
@@ -489,10 +509,10 @@ mod tests {
         assert_eq!(app.compose.as_ref().unwrap().focus, ATTACH);
         type_text(&mut app, &format!("{}/no", dir.display()));
         press(&mut app, KeyCode::Tab);
-        let c = app.compose.as_ref().unwrap();
-        assert_eq!(c.focus, ATTACH, "completion keeps the focus");
+        let composer = app.compose.as_ref().unwrap();
+        assert_eq!(composer.focus, ATTACH, "completion keeps the focus");
         assert_eq!(
-            c.fields[ATTACH].text(),
+            composer.fields[ATTACH].text(),
             format!("{}/notes.txt", dir.display())
         );
         press(&mut app, KeyCode::Tab);
@@ -506,7 +526,10 @@ mod tests {
         let shown = screen(&mut app);
         assert!(shown.contains("notes.txt (5 B)"), "{shown}");
         press(&mut app, KeyCode::Enter);
-        let Some(Command::Send(out)) = app.outbox.iter().find(|c| matches!(c, Command::Send(_)))
+        let Some(Command::Send(out)) = app
+            .outbox
+            .iter()
+            .find(|command| matches!(command, Command::Send(_)))
         else {
             panic!("no send queued")
         };

@@ -8,78 +8,79 @@ use ratatui::{
 
 use crate::app::accounts::{Row, Stage, Wizard};
 use crate::config::theme::Theme;
-use crate::ui::popups;
+use crate::ui::widgets::popups;
 
 const LABEL_WIDTH: u16 = 18;
 
-pub fn draw_form(f: &mut Frame, w: &mut Wizard, theme: &Theme, area: Rect) {
-    f.render_widget(Block::new().style(theme.base()), area);
+pub fn draw_form(frame: &mut Frame, wizard: &mut Wizard, theme: &Theme, area: Rect) {
+    frame.render_widget(Block::new().style(theme.base()), area);
     let block = Block::bordered()
-        .title(w.title())
+        .title(wizard.title())
         .border_style(theme.border_style(true));
     let inner = block.inner(area);
-    f.render_widget(block, area);
+    frame.render_widget(block, area);
     let [rows_area, foot] =
         Layout::vertical([Constraint::Min(1), Constraint::Length(3)]).areas(inner);
 
     let visible = usize::from(rows_area.height).max(1);
-    let start = (w.focus + 1).saturating_sub(visible);
-    let editing = w.stage == Stage::Editing;
-    for (n, &row) in w.rows().iter().enumerate().skip(start).take(visible) {
-        let y = rows_area.y + u16::try_from(n - start).unwrap_or(0);
-        let line = Rect::new(rows_area.x, y, rows_area.width, 1);
+    let start = (wizard.focus + 1).saturating_sub(visible);
+    let editing = wizard.stage == Stage::Editing;
+    for (index, &row) in wizard.rows().iter().enumerate().skip(start).take(visible) {
+        let row_y = rows_area.y + u16::try_from(index - start).unwrap_or(0);
+        let line = Rect::new(rows_area.x, row_y, rows_area.width, 1);
         let [label, value] =
             Layout::horizontal([Constraint::Length(LABEL_WIDTH), Constraint::Min(1)]).areas(line);
-        let focused = n == w.focus;
-        let locked = w.is_locked(row);
+        let focused = index == wizard.focus;
+        let locked = wizard.is_locked(row);
         let label_style = if focused && !locked {
             theme.accent().add_modifier(Modifier::BOLD)
         } else {
             theme.dim()
         };
-        f.render_widget(Paragraph::new(row.label()).style(label_style), label);
+        frame.render_widget(Paragraph::new(row.label()).style(label_style), label);
 
-        if let Some(i) = row.text_index() {
-            let view = w.text[i].view(value.width, 1);
+        if let Some(text_index) = row.text_index() {
+            let view = wizard.text[text_index].view(value.width, 1);
             let mut text = view.lines.concat();
             if row == Row::Password {
                 text = text.chars().map(|_| '*').collect();
             }
             let style = if locked { theme.dim() } else { theme.base() };
-            f.render_widget(Paragraph::new(text).style(style), value);
+            frame.render_widget(Paragraph::new(text).style(style), value);
             if editing && focused && !locked {
-                f.set_cursor_position((value.x + view.cursor.0, value.y));
+                frame.set_cursor_position((value.x + view.cursor.0, value.y));
             }
         } else {
             let text = match row {
-                Row::Preset => w.preset.label().to_owned(),
-                Row::Security => w.security.label().to_owned(),
-                Row::SmtpSecurity => w.smtp_security.label().to_owned(),
-                _ => if w.save_to_sent { "yes" } else { "no" }.to_owned(),
+                Row::Preset => wizard.preset.label().to_owned(),
+                Row::Security => wizard.security.label().to_owned(),
+                Row::SmtpSecurity => wizard.smtp_security.label().to_owned(),
+                _ => if wizard.save_to_sent { "yes" } else { "no" }.to_owned(),
             };
-            f.render_widget(Paragraph::new(choice(&text, focused && editing)), value);
+            frame.render_widget(Paragraph::new(choice(&text, focused && editing)), value);
         }
     }
 
-    let hint = if w.editing.is_some() && w.row() == Row::Password {
+    let hint = if wizard.editing.is_some() && wizard.row() == Row::Password {
         "Leave the password empty to keep the current one."
-    } else if w.row() == Row::Password && w.preset == crate::account::Preset::Gmail {
+    } else if wizard.row() == Row::Password && wizard.preset == crate::account::Preset::Gmail {
         "Gmail needs an app password (Google Account > Security > App passwords)."
-    } else if w.row() == Row::Password && w.preset == crate::account::Preset::ProtonBridge {
+    } else if wizard.row() == Row::Password && wizard.preset == crate::account::Preset::ProtonBridge
+    {
         "Use the IMAP password shown in the Bridge settings, not your Proton password."
     } else {
         "Tab/Shift-Tab move  Left/Right change  Ctrl-S test and save  Esc cancel"
     };
     let mut lines = vec![Line::styled(hint, theme.dim())];
-    if let Some(e) = &w.error {
-        lines.insert(0, Line::styled(e.clone(), theme.accent()));
+    if let Some(error) = &wizard.error {
+        lines.insert(0, Line::styled(error.clone(), theme.accent()));
     }
-    f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), foot);
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), foot);
 
-    match &w.stage {
+    match &wizard.stage {
         Stage::Editing => {}
         Stage::Probing => popups::draw_message(
-            f,
+            frame,
             area,
             "Checking certificate",
             &[
@@ -90,7 +91,7 @@ pub fn draw_form(f: &mut Frame, w: &mut Wizard, theme: &Theme, area: Rect) {
             theme,
         ),
         Stage::Checking(what) => popups::draw_message(
-            f,
+            frame,
             area,
             "Checking",
             &[what.clone(), String::new(), "Esc cancels".into()],
@@ -106,7 +107,7 @@ pub fn draw_form(f: &mut Frame, w: &mut Wizard, theme: &Theme, area: Rect) {
                 String::new(),
                 "y trust it | any other key cancels".into(),
             ];
-            popups::draw_message(f, area, "Trust this certificate?", &lines, theme);
+            popups::draw_message(frame, area, "Trust this certificate?", &lines, theme);
         }
     }
 }
@@ -126,22 +127,27 @@ mod tests {
     use super::*;
     use crate::config::Settings;
 
-    fn render(w: &mut Wizard, width: u16, height: u16) -> String {
+    fn render(wizard: &mut Wizard, width: u16, height: u16) -> String {
         let theme = Settings::default().theme;
         let mut term = Terminal::new(TestBackend::new(width, height)).unwrap();
-        term.draw(|f| draw_form(f, w, &theme, f.area())).unwrap();
+        term.draw(|frame| draw_form(frame, wizard, &theme, frame.area()))
+            .unwrap();
         let buf = term.backend().buffer().clone();
         (0..height)
-            .map(|y| (0..width).map(|x| buf[(x, y)].symbol()).collect::<String>())
+            .map(|row| {
+                (0..width)
+                    .map(|column| buf[(column, row)].symbol())
+                    .collect::<String>()
+            })
             .collect::<Vec<_>>()
             .join("\n")
     }
 
     #[test]
     fn shows_the_form_with_a_masked_password() {
-        let mut w = Wizard::add(vec![]);
-        w.text[2].set_text("hunter2");
-        let out = render(&mut w, 70, 22);
+        let mut wizard = Wizard::add(vec![]);
+        wizard.text[2].set_text("hunter2");
+        let out = render(&mut wizard, 70, 22);
         println!("{out}");
         assert!(out.contains("Add account"));
         assert!(out.contains("imap.gmail.com"));
@@ -152,9 +158,9 @@ mod tests {
 
     #[test]
     fn scrolls_to_keep_the_focused_row_visible() {
-        let mut w = Wizard::add(vec![]);
-        w.focus = 12;
-        let out = render(&mut w, 70, 8);
+        let mut wizard = Wizard::add(vec![]);
+        wizard.focus = 12;
+        let out = render(&mut wizard, 70, 8);
         assert!(out.contains("Copy to Sent"));
     }
 }

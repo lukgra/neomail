@@ -4,9 +4,11 @@ pub mod accounts;
 mod actions;
 pub mod compose;
 mod input;
+mod state;
 mod temp_files;
 mod triage;
 
+use std::collections::HashSet;
 use std::io::Write;
 use std::time::Duration;
 
@@ -15,107 +17,37 @@ use futures::StreamExt;
 use ratatui::{
     DefaultTerminal,
     crossterm::event::{Event as TermEvent, EventStream, KeyEventKind},
-    widgets::ListState,
 };
-use ratatui_image::{picker::Picker, protocol::StatefulProtocol};
+use ratatui_image::picker::Picker;
 use tokio::time::MissedTickBehavior;
 
 use crate::account::Account;
 use crate::account::store::Accounts;
 use crate::app::compose::Compose;
 use crate::app::temp_files::TempFiles;
-use std::collections::HashSet;
-
 use crate::config::Settings;
-use crate::config::behavior::Behavior;
-use crate::config::display::ViewOptions;
-use crate::config::keys::{Key, Keymap};
-use crate::config::theme::Theme;
+use crate::config::keys::Key;
 use crate::mail::compose::Kind;
 use crate::mail::{self, Command, Event, Folder, Header, Mail, Role};
-use crate::ui::editor::Editor;
-use crate::ui::{self, body::Rendered};
+use crate::ui;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Mode {
-    Folders,
-    List,
-    Read,
-    Links,
-    Attachments,
-    Image,
-    Accounts,
-    AccountForm,
-    ConfirmRemove,
-    Compose,
-    ConfirmDelete,
-    Search,
-}
+pub use state::{
+    AccountsState, CachedRender, FolderPane, MessageList, Mode, PendingDelete, Reader,
+};
 
-/// A message body rendered for a specific terminal width.
-pub struct CachedRender {
-    pub width: usize,
-    pub body: Rendered,
-}
-
-/// A delete waiting for the user's confirmation.
-pub struct PendingDelete {
-    pub folder: String,
-    pub uids: Vec<u32>,
-    /// The Trash folder to move to; `None` means delete for good.
-    pub dest: Option<String>,
-    /// The subject, or "3 messages".
-    pub label: String,
-    pub return_to: Mode,
-}
-
+/// All UI state. Behaviour is added in the sibling modules (`input`, `actions`, `triage`,
+/// `accounts::manage`, `compose`), each as its own `impl App`.
 pub struct App {
-    pub accounts: Vec<Account>,
-    pub active: usize,
-    switch_pending: bool,
+    pub accounts: AccountsState,
+    pub folders: FolderPane,
+    pub messages: MessageList,
+    pub reader: Reader,
+    pub settings: Settings,
 
     pub mode: Mode,
     pub status: String,
-    quit: bool,
-
-    pub folders: Vec<Folder>,
-    pub folder_state: ListState,
-    /// Raw name of the folder whose headers are shown.
-    pub loaded: Option<String>,
-    pub headers: Vec<Header>,
-    /// Indices into `headers` in display order (sorted and filtered).
-    pub view: Vec<usize>,
-    /// Name of the account opened on start.
-    pub default_account: Option<String>,
-    pub wizard: Option<accounts::Wizard>,
-    pub pending_remove: Option<usize>,
-    pub options: ViewOptions,
-    pub behavior: Behavior,
-    /// Selection within `view`.
-    pub list: ListState,
-    /// Whether older messages exist on the server beyond `headers`.
-    has_more: bool,
-    loading_more: bool,
-    /// UIDs marked for a bulk action.
-    pub selected: HashSet<u32>,
-    /// The active search, shown in place of the plain folder listing.
-    pub search: Option<String>,
-    pub search_input: Option<Editor>,
-    /// (messages, next UID) of the open folder at the last poll.
-    poll_baseline: Option<(u32, u32)>,
-    /// Shown after the next list reload instead of the usual count.
-    notice: Option<String>,
     /// Set when the terminal bell should ring once.
     pub ring: bool,
-
-    pub mail: Option<Mail>,
-    pub rendered: Option<CachedRender>,
-    pub scroll: u16,
-    /// Selection state shared by the links and attachments popups.
-    pub popup: ListState,
-
-    pub theme: Theme,
-    pub keymap: Keymap,
     /// Keys typed after the leader, while the menu is open.
     pub which: Option<Vec<Key>>,
     pub compose: Option<Compose>,
@@ -123,9 +55,8 @@ pub struct App {
     pending_compose: Option<Kind>,
     pub pending_delete: Option<PendingDelete>,
     pub picker: Picker,
-    pub image: Option<StatefulProtocol>,
-    pub image_idx: usize,
 
+    quit: bool,
     /// Commands waiting to be forwarded to the IMAP worker.
     outbox: Vec<Command>,
     temp_files: TempFiles,
@@ -133,109 +64,94 @@ pub struct App {
 
 impl App {
     pub fn new(picker: Picker, store: Accounts, settings: Settings) -> Self {
-        let active = store.default_index();
-        let default_account = store.default;
-        let accounts = store.accounts;
         Self {
-            accounts,
-            active,
-            switch_pending: false,
+            accounts: AccountsState::from_store(store),
+            folders: FolderPane::default(),
+            messages: MessageList::new(settings.view),
+            reader: Reader::default(),
+            settings,
             mode: Mode::List,
             status: "connecting...".into(),
-            quit: false,
-            folders: vec![],
-            folder_state: ListState::default(),
-            loaded: None,
-            headers: vec![],
-            view: vec![],
-            default_account,
-            wizard: None,
-            pending_remove: None,
-            options: settings.view,
-            behavior: settings.behavior,
-            list: ListState::default(),
-            has_more: false,
-            loading_more: false,
-            selected: HashSet::new(),
-            search: None,
-            search_input: None,
-            poll_baseline: None,
-            notice: None,
             ring: false,
-            mail: None,
-            rendered: None,
-            scroll: 0,
-            popup: ListState::default(),
-            theme: settings.theme,
-            keymap: settings.keymap,
             which: None,
             compose: None,
             pending_compose: None,
             pending_delete: None,
             picker,
-            image: None,
-            image_idx: 0,
+            quit: false,
             outbox: vec![Command::ListFolders],
             temp_files: TempFiles::default(),
         }
     }
 
     pub fn account(&self) -> &Account {
-        &self.accounts[self.active]
+        &self.accounts.list[self.accounts.active]
     }
 
     /// True once after the user picked another account; the caller must then
     /// replace the worker with `mail::spawn(app.account().clone())`.
     fn take_switch(&mut self) -> bool {
-        std::mem::take(&mut self.switch_pending)
+        std::mem::take(&mut self.accounts.switch_pending)
     }
 
     /// The header under the list cursor.
     pub fn selected_header(&self) -> Option<&Header> {
-        let i = *self.view.get(self.list.selected()?)?;
-        self.headers.get(i)
+        let position = *self.messages.view.get(self.messages.cursor.selected()?)?;
+        self.messages.headers.get(position)
     }
 
     /// Recomputes the display order, keeping the cursor on message `keep` if it is still shown.
     fn rebuild_view(&mut self, keep: Option<u32>) {
-        self.view = self.options.apply(&self.headers);
+        self.messages.view = self.messages.options.apply(&self.messages.headers);
         let idx = keep
-            .and_then(|uid| self.view.iter().position(|&i| self.headers[i].uid == uid))
-            .or((!self.view.is_empty()).then_some(0));
-        self.list.select(idx);
+            .and_then(|uid| {
+                self.messages
+                    .view
+                    .iter()
+                    .position(|&position| self.messages.headers[position].uid == uid)
+            })
+            .or((!self.messages.view.is_empty()).then_some(0));
+        self.messages.cursor.select(idx);
     }
 
     pub fn loaded_folder(&self) -> Option<&Folder> {
-        let name = self.loaded.as_ref()?;
-        self.folders.iter().find(|f| &f.name == name)
+        let name = self.folders.loaded.as_ref()?;
+        self.folders
+            .items
+            .iter()
+            .find(|folder| &folder.name == name)
     }
 
     pub fn loaded_role(&self) -> Role {
-        self.loaded_folder().map_or(Role::Other, |f| f.role)
+        self.loaded_folder()
+            .map_or(Role::Other, |folder| folder.role)
     }
 
     /// Links found in the currently rendered message body.
     pub fn links(&self) -> &[String] {
-        self.rendered.as_ref().map_or(&[], |r| &r.body.links)
+        self.reader
+            .rendered
+            .as_ref()
+            .map_or(&[], |rendered| &rendered.body.links)
     }
 
-    fn on_event(&mut self, e: Event) {
-        match e {
-            Event::Folders(fs) => self.on_folders(fs),
+    fn on_event(&mut self, event: Event) {
+        match event {
+            Event::Folders(folders) => self.on_folders(folders),
             Event::Headers {
                 folder,
                 page,
                 headers,
                 has_more,
             } => {
-                if self.loaded.as_deref() != Some(folder.as_str()) {
+                if self.folders.loaded.as_deref() != Some(folder.as_str()) {
                     return; // user already moved to another folder
                 }
                 self.on_headers(page, headers, has_more);
             }
-            Event::Mail(m) => self.on_mail(*m),
+            Event::Mail(mail_item) => self.on_mail(*mail_item),
             Event::Sent { warning } => self.on_sent(warning),
-            Event::SendFailed(e) => self.on_send_failed(&e),
+            Event::SendFailed(error) => self.on_send_failed(&error),
             Event::Done => {}
             Event::Polled {
                 folder,
@@ -243,94 +159,120 @@ impl App {
                 uid_next,
                 unseen,
             } => self.on_polled(folder, exists, uid_next, unseen),
-            Event::ActionFailed(e) => {
+            Event::ActionFailed(error) => {
                 self.refresh();
-                self.status = format!("failed: {e}");
+                self.status = format!("failed: {error}");
             }
-            Event::Error(e) => {
-                self.loading_more = false;
+            Event::Error(error) => {
+                self.messages.loading_more = false;
                 self.pending_compose = None;
-                self.status = if e.is_fatal() {
-                    e.to_string()
+                self.status = if error.is_fatal() {
+                    error.to_string()
                 } else {
-                    format!("error: {e}")
+                    format!("error: {error}")
                 };
             }
         }
     }
 
     fn on_headers(&mut self, page: u32, headers: Vec<Header>, has_more: bool) {
-        let keep = self.selected_header().map(|h| h.uid);
-        self.loading_more = false;
-        self.has_more = has_more;
+        let keep = self.selected_header().map(|header| header.uid);
+        self.messages.loading_more = false;
+        self.messages.has_more = has_more;
         if page == 0 {
-            self.headers = headers;
-            let present: HashSet<u32> = self.headers.iter().map(|h| h.uid).collect();
-            self.selected.retain(|u| present.contains(u));
+            self.messages.headers = headers;
+            let present: HashSet<u32> = self
+                .messages
+                .headers
+                .iter()
+                .map(|header| header.uid)
+                .collect();
+            self.messages.selected.retain(|uid| present.contains(uid));
         } else {
             // Sequence numbers shift when mail arrives, so pages can overlap.
-            for h in headers {
-                if !self.headers.iter().any(|x| x.uid == h.uid) {
-                    self.headers.push(h);
+            for header in headers {
+                if !self
+                    .messages
+                    .headers
+                    .iter()
+                    .any(|existing| existing.uid == header.uid)
+                {
+                    self.messages.headers.push(header);
                 }
             }
         }
         self.rebuild_view(keep);
-        let more = if self.has_more { "+" } else { "" };
-        let n = self.headers.len();
-        self.status = match (&self.search, self.notice.take()) {
+        let more = if self.messages.has_more { "+" } else { "" };
+        let count = self.messages.headers.len();
+        self.status = match (&self.messages.search, self.messages.notice.take()) {
             (_, Some(notice)) => notice,
-            (Some(q), None) if n == 0 => format!("no results for \"{q}\""),
-            (Some(q), None) => format!("{n}{more} results for \"{q}\""),
-            (None, None) => format!("{n}{more} messages"),
+            (Some(query), None) if count == 0 => format!("no results for \"{query}\""),
+            (Some(query), None) => format!("{count}{more} results for \"{query}\""),
+            (None, None) => format!("{count}{more} messages"),
         };
     }
 
     fn on_folders(&mut self, folders: Vec<Folder>) {
         let keep = self
-            .folder_state
+            .folders
+            .cursor
             .selected()
-            .and_then(|i| self.folders.get(i))
-            .map(|f| f.name.clone());
-        self.folders = folders;
+            .and_then(|position| self.folders.items.get(position))
+            .map(|folder| folder.name.clone());
+        self.folders.items = folders;
         let idx = keep
-            .and_then(|n| self.folders.iter().position(|f| f.name == n))
-            .or_else(|| self.folders.iter().position(|f| f.role == Role::Inbox))
-            .or((!self.folders.is_empty()).then_some(0));
-        self.folder_state.select(idx);
-        if self.loaded.is_none()
-            && let Some(i) = idx
+            .and_then(|name| {
+                self.folders
+                    .items
+                    .iter()
+                    .position(|folder| folder.name == name)
+            })
+            .or_else(|| {
+                self.folders
+                    .items
+                    .iter()
+                    .position(|folder| folder.role == Role::Inbox)
+            })
+            .or((!self.folders.items.is_empty()).then_some(0));
+        self.folders.cursor.select(idx);
+        if self.folders.loaded.is_none()
+            && let Some(position) = idx
         {
-            self.open_folder(i);
+            self.open_folder(position);
         }
     }
 
-    fn on_mail(&mut self, m: Mail) {
-        if self.loaded.as_deref() != Some(m.folder.as_str()) {
+    fn on_mail(&mut self, mail_item: Mail) {
+        if self.folders.loaded.as_deref() != Some(mail_item.folder.as_str()) {
             return;
         }
-        if self.behavior.mark_read_on_open
-            && let Some(h) = self.headers.iter_mut().find(|h| h.uid == m.uid)
-            && !h.seen
-        {
-            h.seen = true;
-            if let Some(n) = self
-                .folders
+        if self.settings.behavior.mark_read_on_open
+            && let Some(header) = self
+                .messages
+                .headers
                 .iter_mut()
-                .find(|f| f.name == m.folder)
-                .and_then(|f| f.unseen.as_mut())
+                .find(|header| header.uid == mail_item.uid)
+            && !header.seen
+        {
+            header.seen = true;
+            if let Some(unseen) = self
+                .folders
+                .items
+                .iter_mut()
+                .find(|folder| folder.name == mail_item.folder)
+                .and_then(|folder| folder.unseen.as_mut())
             {
-                *n = n.saturating_sub(1);
+                *unseen = unseen.saturating_sub(1);
             }
         }
         self.status.clear();
         if let Some(kind) = self.pending_compose.take() {
-            self.start_compose(kind, Some(&m));
+            self.start_compose(kind, Some(&mail_item));
             return;
         }
-        self.mail = Some(m);
-        self.rendered = None;
-        self.scroll = 0;
+        self.reader.mail = Some(mail_item);
+        self.reader.rendered = None;
+        self.reader.scroll = 0;
         self.mode = Mode::Read;
     }
 }
@@ -344,13 +286,14 @@ pub async fn run(
     let mut app = App::new(picker, store, settings);
     let mut mail = mail::spawn(app.account().clone());
     let mut input = EventStream::new();
-    let mut ticker = match app.behavior.refresh_interval {
+    let mut ticker = match app.settings.behavior.refresh_interval {
         0 => None,
         secs => {
             let period = Duration::from_secs(secs);
-            let mut t = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
-            t.set_missed_tick_behavior(MissedTickBehavior::Delay);
-            Some(t)
+            let mut interval =
+                tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+            interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
+            Some(interval)
         }
     };
 
@@ -359,12 +302,12 @@ pub async fn run(
             // Dropping the old handle stops its worker; late events from it are discarded.
             mail = mail::spawn(app.account().clone());
         }
-        for c in app.outbox.drain(..) {
+        for command in app.outbox.drain(..) {
             // A closed channel means the worker stopped (e.g. connect failed);
             // its error is already in the status line, so just drop the command.
-            let _ = mail.commands.send(c).await;
+            let _ = mail.commands.send(command).await;
         }
-        term.draw(|f| ui::draw(&mut app, f))?;
+        term.draw(|frame| ui::draw(&mut app, frame))?;
         if std::mem::take(&mut app.ring) {
             let mut out = std::io::stdout();
             let _ = out.write_all(b"\x07").and_then(|()| out.flush());
@@ -374,30 +317,30 @@ pub async fn run(
         tokio::select! {
             () = async {
                 match &mut ticker {
-                    Some(t) => { t.tick().await; }
+                    Some(interval) => { interval.tick().await; }
                     None => std::future::pending::<()>().await,
                 }
             } => app.poll(),
             msg = async {
-                match &mut app.wizard {
-                    Some(w) => w.next_msg().await,
+                match &mut app.accounts.wizard {
+                    Some(wizard) => wizard.next_msg().await,
                     None => std::future::pending().await,
                 }
             } => app.on_wizard_msg(msg),
-            Some(e) = mail.events.recv() => {
-                app.on_event(e);
-                while let Ok(e) = mail.events.try_recv() {
-                    app.on_event(e);
+            Some(event) = mail.events.recv() => {
+                app.on_event(event);
+                while let Ok(event) = mail.events.try_recv() {
+                    app.on_event(event);
                 }
             }
             ev = input.next() => match ev {
-                Some(Ok(TermEvent::Key(k))) if k.kind == KeyEventKind::Press => app.handle_key(k),
+                Some(Ok(TermEvent::Key(key_event))) if key_event.kind == KeyEventKind::Press => app.handle_key(key_event),
                 Some(Ok(TermEvent::Paste(text))) => {
                     app.handle_paste(&text);
                     app.handle_wizard_paste(&text);
                 }
                 Some(Ok(_)) => {} // resize etc.: just redraw
-                Some(Err(e)) => return Err(e.into()),
+                Some(Err(error)) => return Err(error.into()),
                 None => break,
             },
         }

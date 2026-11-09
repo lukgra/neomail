@@ -29,20 +29,23 @@ pub enum Trust {
 pub fn parse_fingerprint(hex: &str) -> Option<Fingerprint> {
     let hex: String = hex
         .chars()
-        .filter(|c| *c != ':' && !c.is_whitespace())
+        .filter(|ch| *ch != ':' && !ch.is_whitespace())
         .collect();
     if hex.len() != 64 || !hex.is_ascii() {
         return None;
     }
     let mut out = [0u8; 32];
-    for (i, byte) in out.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()?;
+    for (index, byte) in out.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[index * 2..index * 2 + 2], 16).ok()?;
     }
     Some(out)
 }
 
-pub fn format_fingerprint(fp: &Fingerprint) -> String {
-    fp.iter().map(|b| format!("{b:02x}")).collect()
+pub fn format_fingerprint(fingerprint: &Fingerprint) -> String {
+    fingerprint
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 pub fn client_config(trust: Trust) -> ClientConfig {
@@ -54,7 +57,7 @@ pub fn client_config(trust: Trust) -> ClientConfig {
                 .with_root_certificates(roots)
                 .with_no_client_auth()
         }
-        Trust::Pinned(fp) => with_verifier(Some(fp), None),
+        Trust::Pinned(fingerprint) => with_verifier(Some(fingerprint), None),
         Trust::Capture(capture) => with_verifier(None, Some(capture)),
     }
 }
@@ -87,14 +90,14 @@ impl ServerCertVerifier for PinVerifier {
         _ocsp_response: &[u8],
         _now: UnixTime,
     ) -> Result<ServerCertVerified, rustls::Error> {
-        let fp: Fingerprint = Sha256::digest(end_entity.as_ref()).into();
+        let fingerprint: Fingerprint = Sha256::digest(end_entity.as_ref()).into();
         if let Some(capture) = &self.capture
             && let Ok(mut slot) = capture.lock()
         {
-            *slot = Some(fp);
+            *slot = Some(fingerprint);
         }
         match self.expected {
-            Some(expected) if expected != fp => Err(rustls::Error::General(
+            Some(expected) if expected != fingerprint => Err(rustls::Error::General(
                 "server certificate does not match the pinned fingerprint".into(),
             )),
             _ => Ok(ServerCertVerified::assertion()),

@@ -20,14 +20,18 @@ pub struct Accounts {
 
 impl Accounts {
     pub fn find(&self, name: &str) -> Option<&Account> {
-        self.accounts.iter().find(|a| a.name == name)
+        self.accounts.iter().find(|account| account.name == name)
     }
 
     /// Index of the account to open on start.
     pub fn default_index(&self) -> usize {
         self.default
             .as_deref()
-            .and_then(|d| self.accounts.iter().position(|a| a.name == d))
+            .and_then(|default| {
+                self.accounts
+                    .iter()
+                    .position(|account| account.name == default)
+            })
             .unwrap_or(0)
     }
 
@@ -48,11 +52,11 @@ impl Accounts {
         let idx = self
             .accounts
             .iter()
-            .position(|a| a.name == name)
+            .position(|account| account.name == name)
             .with_context(|| format!("no account named '{name}'"))?;
         let removed = self.accounts.remove(idx);
         if self.default.as_deref() == Some(name) {
-            self.default = self.accounts.first().map(|a| a.name.clone());
+            self.default = self.accounts.first().map(|account| account.name.clone());
         }
         Ok(removed)
     }
@@ -64,8 +68,8 @@ impl Accounts {
             Ok(text) => {
                 toml::from_str(&text).with_context(|| format!("invalid {}", path.display()))
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(e) => Err(e).with_context(|| format!("cannot read {}", path.display())),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(error).with_context(|| format!("cannot read {}", path.display())),
         }
     }
 

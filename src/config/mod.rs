@@ -37,8 +37,10 @@ impl Default for Settings {
 /// `~/.config/neomail/config.toml`. On Windows the platform's own config
 /// directory (`%APPDATA%\neomail\config`) is used instead.
 pub fn path() -> Result<PathBuf> {
-    if let Some(p) = std::env::var_os("NEOMAIL_CONFIG").filter(|v| !v.is_empty()) {
-        return Ok(PathBuf::from(p));
+    if let Some(override_path) =
+        std::env::var_os("NEOMAIL_CONFIG").filter(|value| !value.is_empty())
+    {
+        return Ok(PathBuf::from(override_path));
     }
     if cfg!(windows) {
         return Ok(ProjectDirs::from("", "", "neomail")
@@ -46,7 +48,7 @@ pub fn path() -> Result<PathBuf> {
             .config_dir()
             .join("config.toml"));
     }
-    let base = match std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+    let base = match std::env::var_os("XDG_CONFIG_HOME").filter(|value| !value.is_empty()) {
         Some(dir) => PathBuf::from(dir),
         None => BaseDirs::new()
             .context("cannot determine home directory")?
@@ -74,7 +76,10 @@ pub(crate) fn migrate_legacy(path: &std::path::Path) {
             old.display(),
             path.display()
         ),
-        Err(e) => eprintln!("neomail: could not copy config from {}: {e}", old.display()),
+        Err(error) => eprintln!(
+            "neomail: could not copy config from {}: {error}",
+            old.display()
+        ),
     }
 }
 
@@ -84,8 +89,8 @@ pub fn load() -> Result<Settings> {
     migrate_legacy(&path);
     let config: Config = match std::fs::read_to_string(&path) {
         Ok(text) => toml::from_str(&text).with_context(|| format!("invalid {}", path.display()))?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Config::default(),
-        Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Config::default(),
+        Err(error) => return Err(error).with_context(|| format!("cannot read {}", path.display())),
     };
     config
         .resolve()
@@ -138,9 +143,9 @@ mod tests {
 
     #[test]
     fn empty_file_gives_defaults() {
-        let s = parse("").unwrap();
-        assert_eq!(s.view, ViewOptions::default());
-        assert_eq!(s.behavior, Behavior::default());
+        let settings = parse("").unwrap();
+        assert_eq!(settings.view, ViewOptions::default());
+        assert_eq!(settings.behavior, Behavior::default());
     }
 
     #[test]

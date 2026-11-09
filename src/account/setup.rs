@@ -5,7 +5,8 @@ use anyhow::{Context, Result};
 use secrecy::SecretString;
 
 use crate::account::{Account, Preset, Security, Smtp};
-use crate::mail::{client, smtp, tls};
+use crate::mail::imap::client;
+use crate::mail::{smtp, tls};
 
 /// The raw contents of the account form.
 #[derive(Clone, Debug)]
@@ -50,7 +51,7 @@ impl Security {
 pub fn clean_password(preset: Preset, raw: &str) -> SecretString {
     let mut password = raw.to_owned();
     if preset == Preset::Gmail {
-        password.retain(|c| !c.is_whitespace());
+        password.retain(|character| !character.is_whitespace());
     }
     SecretString::from(password)
 }
@@ -65,7 +66,8 @@ pub fn build(
     let name = input.name.trim().to_owned();
     anyhow::ensure!(!name.is_empty(), "account name cannot be empty");
     anyhow::ensure!(
-        existing.is_some_and(|e| e.name == name) || !taken.contains(&name),
+        existing.is_some_and(|existing_account| existing_account.name == name)
+            || !taken.contains(&name),
         "an account named '{name}' already exists"
     );
     let username = input.username.trim().to_owned();
@@ -94,14 +96,14 @@ pub fn build(
         port: parse_port(&input.smtp_port, "SMTP")?,
         security: input.smtp_security,
         username: existing
-            .and_then(|e| e.smtp.as_ref())
-            .and_then(|s| s.username.clone()),
+            .and_then(|existing_account| existing_account.smtp.as_ref())
+            .and_then(|smtp| smtp.username.clone()),
         save_to_sent: input.save_to_sent,
     };
 
     let pinned = existing
-        .filter(|e| e.host == host && e.port == port)
-        .and_then(|e| e.pinned_cert_sha256.clone());
+        .filter(|existing_account| existing_account.host == host && existing_account.port == port)
+        .and_then(|existing_account| existing_account.pinned_cert_sha256.clone());
     let display_name = input.display_name.trim();
     Ok(Account {
         name,
@@ -166,27 +168,30 @@ mod tests {
 
     #[test]
     fn builds_a_valid_account() {
-        let a = build(&input(), None, &[]).unwrap();
-        assert_eq!((a.host.as_str(), a.port), ("imap.example.org", 993));
-        assert_eq!(a.smtp.unwrap().port, 465);
-        assert!(a.display_name.is_none() && a.email.is_none());
+        let account = build(&input(), None, &[]).unwrap();
+        assert_eq!(
+            (account.host.as_str(), account.port),
+            ("imap.example.org", 993)
+        );
+        assert_eq!(account.smtp.unwrap().port, 465);
+        assert!(account.display_name.is_none() && account.email.is_none());
     }
 
     #[test]
     fn rejects_bad_input() {
-        let mut i = input();
-        i.name = "  ".into();
-        assert!(build(&i, None, &[]).is_err());
+        let mut form = input();
+        form.name = "  ".into();
+        assert!(build(&form, None, &[]).is_err());
 
-        let mut i = input();
-        i.port = "0".into();
-        assert!(build(&i, None, &[]).is_err());
-        i.port = "abc".into();
-        assert!(build(&i, None, &[]).is_err());
+        let mut form = input();
+        form.port = "0".into();
+        assert!(build(&form, None, &[]).is_err());
+        form.port = "abc".into();
+        assert!(build(&form, None, &[]).is_err());
 
-        let mut i = input();
-        i.smtp_host.clear();
-        assert!(build(&i, None, &[]).is_err());
+        let mut form = input();
+        form.smtp_host.clear();
+        assert!(build(&form, None, &[]).is_err());
     }
 
     #[test]
@@ -199,12 +204,12 @@ mod tests {
 
     #[test]
     fn login_without_at_needs_an_email() {
-        let mut i = input();
-        i.username = "me".into();
-        assert!(build(&i, None, &[]).is_err());
-        i.email = "me@example.org".into();
+        let mut form = input();
+        form.username = "me".into();
+        assert!(build(&form, None, &[]).is_err());
+        form.email = "me@example.org".into();
         assert_eq!(
-            build(&i, None, &[]).unwrap().email.as_deref(),
+            build(&form, None, &[]).unwrap().email.as_deref(),
             Some("me@example.org")
         );
     }
@@ -227,9 +232,9 @@ mod tests {
 
     #[test]
     fn gmail_app_passwords_lose_their_spaces() {
-        let p = clean_password(Preset::Gmail, "abcd efgh ijkl mnop");
-        assert_eq!(p.expose_secret(), "abcdefghijklmnop");
-        let p = clean_password(Preset::Generic, "a b");
-        assert_eq!(p.expose_secret(), "a b");
+        let password = clean_password(Preset::Gmail, "abcd efgh ijkl mnop");
+        assert_eq!(password.expose_secret(), "abcdefghijklmnop");
+        let password = clean_password(Preset::Generic, "a b");
+        assert_eq!(password.expose_secret(), "a b");
     }
 }
