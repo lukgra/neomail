@@ -70,12 +70,12 @@ impl ViewOptions {
         // `headers` arrives newest first and the sort is stable, so messages
         // with equal dates keep that order.
         let mut idx: Vec<usize> = (0..headers.len())
-            .filter(|&i| !self.unread_only || !headers[i].seen)
-            .filter(|&i| !self.starred_only || headers[i].flagged)
+            .filter(|&index| !self.unread_only || !headers[index].seen)
+            .filter(|&index| !self.starred_only || headers[index].flagged)
             .collect();
         match self.sort {
-            SortKey::Date => idx.sort_by_key(|&i| std::cmp::Reverse(headers[i].timestamp)),
-            SortKey::Arrival => idx.sort_by_key(|&i| std::cmp::Reverse(headers[i].uid)),
+            SortKey::Date => idx.sort_by_key(|&index| std::cmp::Reverse(headers[index].timestamp)),
+            SortKey::Arrival => idx.sort_by_key(|&index| std::cmp::Reverse(headers[index].uid)),
         }
         if self.order == Order::Oldest {
             idx.reverse();
@@ -85,13 +85,13 @@ impl ViewOptions {
 
     /// Short description for the list title, e.g. "date ↓ · unread".
     pub fn summary(&self) -> String {
-        let mut s = format!("{} {}", self.sort.label(), self.order.arrow());
+        let mut summary = format!("{} {}", self.sort.label(), self.order.arrow());
         if self.unread_only {
-            s.push_str(" · unread");
+            summary.push_str(" · unread");
         }
         if self.starred_only {
-            s.push_str(" · starred");
+            summary.push_str(" · starred");
         }
-        s
+        summary
     }
 }

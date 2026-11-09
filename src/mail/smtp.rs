@@ -9,8 +9,8 @@ use tokio::net::TcpStream;
 use tokio_rustls::client::TlsStream;
 
 use crate::account::{Account, Security, Smtp};
-use crate::mail::client;
 use crate::mail::error::{MailError, Result};
+use crate::mail::net;
 
 const TIMEOUT: Duration = Duration::from_secs(60);
 const EHLO_NAME: &str = "localhost";
@@ -55,20 +55,22 @@ impl Reply {
     }
 
     fn has_capability(&self, name: &str) -> bool {
-        self.lines.iter().any(|l| {
-            let mut words = l.split_whitespace();
-            words.next().is_some_and(|w| w.eq_ignore_ascii_case(name))
+        self.lines.iter().any(|line| {
+            let mut words = line.split_whitespace();
+            words
+                .next()
+                .is_some_and(|word| word.eq_ignore_ascii_case(name))
         })
     }
 
     fn auth_mechanisms(&self) -> Vec<String> {
         self.lines
             .iter()
-            .filter_map(|l| {
-                let mut words = l.split_whitespace();
+            .filter_map(|line| {
+                let mut words = line.split_whitespace();
                 words
                     .next()
-                    .filter(|w| w.eq_ignore_ascii_case("AUTH"))
+                    .filter(|word| word.eq_ignore_ascii_case("AUTH"))
                     .map(|_| words.map(str::to_uppercase).collect::<Vec<_>>())
             })
             .flatten()
@@ -91,18 +93,18 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
         let mut lines = Vec::new();
         loop {
             let mut line = String::new();
-            let n = self
+            let read = self
                 .io
                 .read_line(&mut line)
                 .await
                 .map_err(MailError::Connect)?;
-            if n == 0 {
+            if read == 0 {
                 return Err(MailError::Smtp("server closed the connection".into()));
             }
             let line = line.trim_end();
             let code: u16 = line
                 .get(..3)
-                .and_then(|c| c.parse().ok())
+                .and_then(|digits| digits.parse().ok())
                 .ok_or_else(|| MailError::Smtp(format!("unexpected reply: {line}")))?;
             lines.push(line.get(4..).unwrap_or("").to_owned());
             if line.as_bytes().get(3) != Some(&b'-') {
@@ -124,17 +126,17 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
 
     /// Sends `line` and fails unless the reply code is one of `ok`.
     async fn expect(&mut self, line: &str, ok: &[u16]) -> Result<Reply> {
-        let r = self.command(line).await?;
-        ensure_code(&r, ok)?;
-        Ok(r)
+        let reply = self.command(line).await?;
+        ensure_code(&reply, ok)?;
+        Ok(reply)
     }
 }
 
-fn ensure_code(r: &Reply, ok: &[u16]) -> Result<()> {
-    if ok.contains(&r.code) {
+fn ensure_code(reply: &Reply, ok: &[u16]) -> Result<()> {
+    if ok.contains(&reply.code) {
         Ok(())
     } else {
-        Err(MailError::Smtp(format!("{} {}", r.code, r.text())))
+        Err(MailError::Smtp(format!("{} {}", reply.code, reply.text())))
     }
 }
 
@@ -144,11 +146,11 @@ async fn open(
     smtp: &Smtp,
     password: &SecretString,
 ) -> Result<Conn<TlsStream<TcpStream>>> {
-    let config = client::tls_config(account)?;
-    let tcp = client::connect_tcp(&smtp.host, smtp.port).await?;
+    let config = net::tls_config(account)?;
+    let tcp = net::connect_tcp(&smtp.host, smtp.port).await?;
     let mut conn = match smtp.security {
         Security::Tls => {
-            let tls = client::wrap_tls(&smtp.host, config, tcp).await?;
+            let tls = net::wrap_tls(&smtp.host, config, tcp).await?;
             let mut conn = Conn::new(tls);
             ensure_code(&conn.reply().await?, &[220])?;
             conn
@@ -165,7 +167,7 @@ async fn open(
             }
             plain.expect("STARTTLS", &[220]).await?;
             let tcp = plain.io.into_inner();
-            Conn::new(client::wrap_tls(&smtp.host, config, tcp).await?)
+            Conn::new(net::wrap_tls(&smtp.host, config, tcp).await?)
         }
     };
     let caps = conn.expect(&format!("EHLO {EHLO_NAME}"), &[250]).await?;
@@ -179,12 +181,12 @@ async fn login<S: AsyncRead + AsyncWrite + Unpin>(
     user: &str,
     password: &SecretString,
 ) -> Result<()> {
-    let b64 = |s: &str| base64::engine::general_purpose::STANDARD.encode(s);
+    let b64 = |text: &str| base64::engine::general_purpose::STANDARD.encode(text);
     let mechanisms = caps.auth_mechanisms();
-    if mechanisms.iter().any(|m| m == "PLAIN") {
+    if mechanisms.iter().any(|mechanism| mechanism == "PLAIN") {
         let blob = b64(&format!("\0{user}\0{}", password.expose_secret()));
         conn.expect(&format!("AUTH PLAIN {blob}"), &[235]).await?;
-    } else if mechanisms.iter().any(|m| m == "LOGIN") {
+    } else if mechanisms.iter().any(|mechanism| mechanism == "LOGIN") {
         conn.expect("AUTH LOGIN", &[334]).await?;
         conn.expect(&b64(user), &[334]).await?;
         conn.expect(&b64(password.expose_secret()), &[235]).await?;
@@ -203,16 +205,17 @@ async fn submit<S: AsyncRead + AsyncWrite + Unpin>(
     data: &[u8],
 ) -> Result<()> {
     conn.expect(&format!("MAIL FROM:<{from}>"), &[250]).await?;
-    for r in recipients {
-        conn.expect(&format!("RCPT TO:<{r}>"), &[250, 251]).await?;
+    for recipient in recipients {
+        conn.expect(&format!("RCPT TO:<{recipient}>"), &[250, 251])
+            .await?;
     }
     conn.expect("DATA", &[354]).await?;
     conn.write(&dot_stuff(data)).await?;
     ensure_code(&conn.reply().await?, &[250])
 }
 
-async fn with_timeout<T>(f: impl Future<Output = Result<T>>) -> Result<T> {
-    tokio::time::timeout(TIMEOUT, f)
+async fn with_timeout<T>(future: impl Future<Output = Result<T>>) -> Result<T> {
+    tokio::time::timeout(TIMEOUT, future)
         .await
         .unwrap_or_else(|_| Err(MailError::Smtp("timed out".into())))
 }
@@ -221,12 +224,12 @@ async fn with_timeout<T>(f: impl Future<Output = Result<T>>) -> Result<T> {
 fn dot_stuff(data: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(data.len() + 16);
     let mut line_start = true;
-    for &b in data {
-        if line_start && b == b'.' {
+    for &byte in data {
+        if line_start && byte == b'.' {
             out.push(b'.');
         }
-        out.push(b);
-        line_start = b == b'\n';
+        out.push(byte);
+        line_start = byte == b'\n';
     }
     if !out.ends_with(b"\r\n") {
         out.extend_from_slice(b"\r\n");
@@ -337,7 +340,7 @@ mod tests {
 
     #[test]
     fn reads_capabilities() {
-        let r = Reply {
+        let reply = Reply {
             code: 250,
             lines: vec![
                 "mail.example".into(),
@@ -345,7 +348,7 @@ mod tests {
                 "AUTH PLAIN login".into(),
             ],
         };
-        assert!(r.has_capability("starttls"));
-        assert_eq!(r.auth_mechanisms(), vec!["PLAIN", "LOGIN"]);
+        assert!(reply.has_capability("starttls"));
+        assert_eq!(reply.auth_mechanisms(), vec!["PLAIN", "LOGIN"]);
     }
 }

@@ -164,15 +164,15 @@ pub struct Addr {
 impl Addr {
     /// `Name <addr>` (name quoted when needed) or the bare address.
     pub fn display(&self) -> String {
-        match self.name.as_deref().filter(|n| !n.is_empty()) {
-            Some(n) if n.chars().any(|c| "()<>[]:;@\\,.\"".contains(c)) => {
+        match self.name.as_deref().filter(|name| !name.is_empty()) {
+            Some(name) if name.chars().any(|ch| "()<>[]:;@\\,.\"".contains(ch)) => {
                 format!(
                     "\"{}\" <{}>",
-                    n.replace('\\', "\\\\").replace('"', "\\\""),
+                    name.replace('\\', "\\\\").replace('"', "\\\""),
                     self.email
                 )
             }
-            Some(n) => format!("{n} <{}>", self.email),
+            Some(name) => format!("{name} <{}>", self.email),
             None => self.email.clone(),
         }
     }
@@ -208,12 +208,16 @@ impl Mail {
     /// Full HTML with `cid:` references swapped for `data:` URIs, for the browser.
     pub fn html_for_browser(&self) -> Option<String> {
         let mut html = self.html.clone()?;
-        for a in self.attachments.iter().filter(|a| a.is_image()) {
-            if let Some(cid) = &a.cid {
-                let b64 = base64::engine::general_purpose::STANDARD.encode(&a.data);
+        for attachment in self
+            .attachments
+            .iter()
+            .filter(|attachment| attachment.is_image())
+        {
+            if let Some(cid) = &attachment.cid {
+                let b64 = base64::engine::general_purpose::STANDARD.encode(&attachment.data);
                 html = html.replace(
                     &format!("cid:{cid}"),
-                    &format!("data:{};base64,{}", a.mime, b64),
+                    &format!("data:{};base64,{}", attachment.mime, b64),
                 );
             }
         }

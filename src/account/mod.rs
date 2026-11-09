@@ -184,27 +184,30 @@ mod tests {
 
     #[test]
     fn config_round_trips_with_smtp() {
-        let mut a = account("imap.example.org", 993, Security::Tls);
-        a.smtp = Some(Smtp::guess(&a));
-        a.display_name = Some("Me".into());
+        let mut original = account("imap.example.org", 993, Security::Tls);
+        original.smtp = Some(Smtp::guess(&original));
+        original.display_name = Some("Me".into());
         let text = toml::to_string_pretty(&store::Accounts {
-            accounts: vec![a.clone()],
+            accounts: vec![original.clone()],
             ..Default::default()
         })
         .unwrap();
         let back: store::Accounts = toml::from_str(&text).unwrap();
-        assert_eq!(back.accounts[0].smtp, a.smtp);
+        assert_eq!(back.accounts[0].smtp, original.smtp);
         assert_eq!(back.accounts[0].display_name.as_deref(), Some("Me"));
     }
 
     #[test]
     fn guesses_smtp_servers() {
-        let g = Smtp::guess(&account("imap.gmail.com", 993, Security::Tls));
-        assert_eq!((g.host.as_str(), g.port), ("smtp.gmail.com", 465));
-        let g = Smtp::guess(&account("127.0.0.1", 1143, Security::Starttls));
-        assert_eq!((g.host.as_str(), g.port), ("127.0.0.1", 1025));
-        let g = Smtp::guess(&account("imap.example.org", 993, Security::Tls));
-        assert_eq!(g.host, "smtp.example.org");
-        assert!(g.save_to_sent);
+        let guessed = Smtp::guess(&account("imap.gmail.com", 993, Security::Tls));
+        assert_eq!(
+            (guessed.host.as_str(), guessed.port),
+            ("smtp.gmail.com", 465)
+        );
+        let guessed = Smtp::guess(&account("127.0.0.1", 1143, Security::Starttls));
+        assert_eq!((guessed.host.as_str(), guessed.port), ("127.0.0.1", 1025));
+        let guessed = Smtp::guess(&account("imap.example.org", 993, Security::Tls));
+        assert_eq!(guessed.host, "smtp.example.org");
+        assert!(guessed.save_to_sent);
     }
 }

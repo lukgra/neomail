@@ -189,34 +189,38 @@ cargo run --release   # the first start asks for an account
 
 ```
 src/
-  main.rs        entry point: config, worker, terminal setup
-  account/       Account type, provider presets, accounts.toml store
-    auth.rs        keychain password storage
-    setup.rs       validating the form, IMAP/SMTP/certificate checks
-    store.rs       accounts.toml
-  config/        config.toml: [display], [behavior], [theme], [keys]; validated into `Settings`
-    theme.rs       colour presets and overrides
-    keys.rs        leader-key menu and bindings
-    display.rs     list sort/filter options
-  mail/          IMAP layer (runs in a background task)
-    client.rs      TLS / STARTTLS connect + login
-    compose.rs     replies, forwards, address parsing, message building
-    smtp.rs        sending
-    error.rs       MailError (thiserror)
-    tls.rs         public-root or pinned-certificate trust
-    folders.rs     folder listing, UTF-7 decoding, roles
-    messages.rs    date-ordered folder index, paged header / body fetching
-    worker.rs      command/event loop, channel handle
-    model.rs       Command / Event and data types
-  app/           UI state and behaviour (no drawing)
-    mod.rs         App state, event handling, main loop
-    input.rs       key bindings per mode
-    actions.rs     operations: open, save attachment, browser, ...
-    accounts.rs    account list, add/edit form and its background checks
-  ui/            pure rendering from App state
-    accounts.rs    account form
-    editor.rs      the soft-wrapping text editor
-    body.rs        HTML/text -> styled lines + link extraction
+  main.rs          entry point: config, worker, terminal setup
+  account/         Account type, provider presets, accounts.toml store
+    auth.rs          keychain password storage
+    setup.rs         validating the form, IMAP/SMTP/certificate checks
+    store.rs         accounts.toml
+  config/          config.toml: [display], [behavior], [theme], [keys]; validated into `Settings`
+    theme/           colour presets (presets.rs), parsing and fallbacks (color.rs)
+    keys.rs          leader-key menu and bindings
+    display.rs       list sort/filter options
+  mail/            talking to servers and building messages (runs in a background task)
+    imap/            client.rs connect + login, folders.rs, messages/ (headers,
+                     read, search, actions, format)
+    compose/         reply/forward drafts, address parsing (address.rs),
+                     attachments (attach.rs), MIME building (build.rs)
+    smtp.rs          sending
+    net.rs, tls.rs   TCP/TLS shared by IMAP and SMTP; public-root or pinned-certificate trust
+    worker.rs        command/event loop, channel handle
+    model.rs         Command / Event and data types
+    error.rs         MailError (thiserror)
+  app/             UI state and behaviour (no drawing)
+    mod.rs           App state, event handling, main loop
+    input.rs         key bindings per mode
+    actions.rs       operations: open, save attachment, browser, ...
+    accounts/        account list and form: wizard.rs (state machine), row.rs,
+                     manage.rs (inside the app), onboarding.rs (first start)
+    triage/          delete/archive/spam (remove.rs), flags and marks, search, polling
+    compose.rs       the compose screen's state and sending
+  ui/              pure rendering from App state
+    mod.rs           frame layout and screen dispatch
+    screens/         one file per screen: folders, messages, reader, compose, image, accounts
+    widgets/         shared pieces: editor/ (soft-wrapping text editor), body.rs
+                     (HTML/text -> styled lines + links), popups.rs
 ```
 
 The UI and the IMAP worker communicate only through `mail::Command` and
