@@ -15,6 +15,35 @@ use crate::mail::error::{MailError, Result};
 const TIMEOUT: Duration = Duration::from_secs(60);
 const EHLO_NAME: &str = "localhost";
 
+/// Checks that the server is reachable and accepts the login, without sending anything.
+pub async fn check(account: &Account, password: &SecretString) -> Result<()> {
+    let smtp = account.outgoing();
+    with_timeout(async {
+        let mut conn = open(account, &smtp, password).await?;
+        let _ = conn.command("QUIT").await;
+        Ok(())
+    })
+    .await
+}
+
+/// Submits one message. `recipients` are envelope addresses (To, Cc and Bcc).
+pub async fn send(
+    account: &Account,
+    password: &SecretString,
+    from: &str,
+    recipients: &[String],
+    data: &[u8],
+) -> Result<()> {
+    let smtp = account.outgoing();
+    with_timeout(async {
+        let mut conn = open(account, &smtp, password).await?;
+        submit(&mut conn, from, recipients, data).await?;
+        let _ = conn.command("QUIT").await;
+        Ok(())
+    })
+    .await
+}
+
 struct Reply {
     code: u16,
     lines: Vec<String>,
@@ -165,35 +194,6 @@ async fn login<S: AsyncRead + AsyncWrite + Unpin>(
         ));
     }
     Ok(())
-}
-
-/// Checks that the server is reachable and accepts the login, without sending anything.
-pub async fn check(account: &Account, password: &SecretString) -> Result<()> {
-    let smtp = account.outgoing();
-    with_timeout(async {
-        let mut conn = open(account, &smtp, password).await?;
-        let _ = conn.command("QUIT").await;
-        Ok(())
-    })
-    .await
-}
-
-/// Submits one message. `recipients` are envelope addresses (To, Cc and Bcc).
-pub async fn send(
-    account: &Account,
-    password: &SecretString,
-    from: &str,
-    recipients: &[String],
-    data: &[u8],
-) -> Result<()> {
-    let smtp = account.outgoing();
-    with_timeout(async {
-        let mut conn = open(account, &smtp, password).await?;
-        submit(&mut conn, from, recipients, data).await?;
-        let _ = conn.command("QUIT").await;
-        Ok(())
-    })
-    .await
 }
 
 async fn submit<S: AsyncRead + AsyncWrite + Unpin>(

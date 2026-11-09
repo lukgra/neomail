@@ -10,13 +10,6 @@ const TAB: &str = "    ";
 const PAGE: usize = 10;
 const UNDO_LIMIT: usize = 200;
 
-#[derive(Clone)]
-struct Snapshot {
-    lines: Vec<String>,
-    row: usize,
-    col: usize,
-}
-
 pub struct Editor {
     lines: Vec<String>,
     row: usize,
@@ -31,61 +24,6 @@ pub struct Editor {
     undo: Vec<Snapshot>,
     /// Whether the previous edit was typing, so a run of letters is one undo step.
     typing: bool,
-}
-
-/// What to draw: the visible lines and where the cursor is inside the area.
-pub struct View {
-    pub lines: Vec<String>,
-    pub cursor: (u16, u16),
-}
-
-fn char_width(c: char) -> usize {
-    c.width().unwrap_or(0)
-}
-
-fn text_width(chars: &[char]) -> usize {
-    chars.iter().map(|&c| char_width(c)).sum()
-}
-
-fn byte_index(line: &str, col: usize) -> usize {
-    line.char_indices().nth(col).map_or(line.len(), |(i, _)| i)
-}
-
-/// Splits a line into display rows as character ranges, breaking after spaces.
-fn segments(line: &str, width: usize) -> Vec<(usize, usize)> {
-    let chars: Vec<char> = line.chars().collect();
-    let width = width.max(2);
-    let mut segs = Vec::new();
-    let mut start = 0;
-    while start < chars.len() {
-        let (mut w, mut i, mut last_space) = (0, start, None);
-        while i < chars.len() {
-            let cw = char_width(chars[i]);
-            if w + cw > width {
-                break;
-            }
-            w += cw;
-            if chars[i] == ' ' {
-                last_space = Some(i);
-            }
-            i += 1;
-        }
-        if i >= chars.len() {
-            segs.push((start, chars.len()));
-            return segs;
-        }
-        let brk = match last_space {
-            Some(s) if s + 1 > start => s + 1,
-            _ if i == start => i + 1,
-            _ => i,
-        };
-        segs.push((start, brk));
-        start = brk;
-    }
-    if segs.is_empty() {
-        segs.push((0, 0));
-    }
-    segs
 }
 
 impl Editor {
@@ -546,6 +484,68 @@ impl Editor {
             _ => {}
         }
     }
+}
+
+/// What to draw: the visible lines and where the cursor is inside the area.
+pub struct View {
+    pub lines: Vec<String>,
+    pub cursor: (u16, u16),
+}
+
+#[derive(Clone)]
+struct Snapshot {
+    lines: Vec<String>,
+    row: usize,
+    col: usize,
+}
+
+fn char_width(c: char) -> usize {
+    c.width().unwrap_or(0)
+}
+
+fn text_width(chars: &[char]) -> usize {
+    chars.iter().map(|&c| char_width(c)).sum()
+}
+
+fn byte_index(line: &str, col: usize) -> usize {
+    line.char_indices().nth(col).map_or(line.len(), |(i, _)| i)
+}
+
+/// Splits a line into display rows as character ranges, breaking after spaces.
+fn segments(line: &str, width: usize) -> Vec<(usize, usize)> {
+    let chars: Vec<char> = line.chars().collect();
+    let width = width.max(2);
+    let mut segs = Vec::new();
+    let mut start = 0;
+    while start < chars.len() {
+        let (mut w, mut i, mut last_space) = (0, start, None);
+        while i < chars.len() {
+            let cw = char_width(chars[i]);
+            if w + cw > width {
+                break;
+            }
+            w += cw;
+            if chars[i] == ' ' {
+                last_space = Some(i);
+            }
+            i += 1;
+        }
+        if i >= chars.len() {
+            segs.push((start, chars.len()));
+            return segs;
+        }
+        let brk = match last_space {
+            Some(s) if s + 1 > start => s + 1,
+            _ if i == start => i + 1,
+            _ => i,
+        };
+        segs.push((start, brk));
+        start = brk;
+    }
+    if segs.is_empty() {
+        segs.push((0, 0));
+    }
+    segs
 }
 
 #[cfg(test)]

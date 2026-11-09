@@ -14,6 +14,9 @@ use crate::mail::{Addr, Attachment, Mail, Outgoing};
 /// Column at which outgoing plain text is wrapped.
 const WRAP_WIDTH: usize = 72;
 
+/// Largest single file we are willing to load into memory.
+const MAX_FILE: u64 = 100 * 1024 * 1024;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     New,
@@ -41,67 +44,6 @@ pub struct Draft {
 pub struct Sender {
     pub name: Option<String>,
     pub email: String,
-}
-
-fn is_me(a: &Addr, me: &[&str]) -> bool {
-    me.iter().any(|m| m.eq_ignore_ascii_case(&a.email))
-}
-
-/// Removes duplicate addresses (case-insensitive), keeping the first of each.
-fn dedupe(list: Vec<Addr>) -> Vec<Addr> {
-    let mut seen: Vec<String> = Vec::new();
-    list.into_iter()
-        .filter(|a| {
-            let key = a.email.to_lowercase();
-            let fresh = !seen.contains(&key);
-            seen.push(key);
-            fresh
-        })
-        .collect()
-}
-
-fn join(list: &[Addr]) -> String {
-    list.iter()
-        .map(Addr::display)
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-/// `Re: x` / `Fwd: x`, without stacking prefixes that are already there.
-fn with_prefix(subject: &str, prefix: &str) -> String {
-    let s = subject.trim();
-    let lower = s.to_lowercase();
-    let has = match prefix {
-        "Re:" => lower.starts_with("re:"),
-        _ => lower.starts_with("fwd:") || lower.starts_with("fw:"),
-    };
-    if has {
-        s.to_owned()
-    } else {
-        format!("{prefix} {s}")
-    }
-}
-
-fn plain_text(mail: &Mail) -> String {
-    match (&mail.text, &mail.html) {
-        (Some(t), _) if !t.trim().is_empty() => t.replace('\r', ""),
-        (_, Some(h)) => html2text::from_read(h.as_bytes(), 78).unwrap_or_default(),
-        _ => String::new(),
-    }
-}
-
-fn quote(text: &str) -> String {
-    text.trim_end()
-        .lines()
-        .map(|l| {
-            if l.trim().is_empty() {
-                ">".to_owned()
-            } else {
-                format!("> {l}")
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 /// The initial draft for composing `kind` of `mail`. `me` lists the user's own addresses.
@@ -212,48 +154,6 @@ pub fn parse_addresses(input: &str) -> Result<Vec<Addr>, String> {
         .collect()
 }
 
-fn parse_one(part: &str) -> Result<Addr, String> {
-    let bad = || format!("'{part}' is not a valid address");
-    let (name, email) = match (part.rfind('<'), part.ends_with('>')) {
-        (Some(open), true) => {
-            let name = unquote(part[..open].trim());
-            (name, part[open + 1..part.len() - 1].trim())
-        }
-        (None, false) => (None, part),
-        _ => return Err(bad()),
-    };
-    let valid = email.is_ascii()
-        && !email
-            .chars()
-            .any(|c| c.is_control() || c.is_whitespace() || "<>,;\"()\\".contains(c))
-        && email.matches('@').count() == 1
-        && email.split('@').all(|p| !p.is_empty())
-        && email
-            .rsplit('@')
-            .next()
-            .is_some_and(|d| d.contains('.') || d == "localhost");
-    if !valid {
-        return Err(bad());
-    }
-    Ok(Addr {
-        name,
-        email: email.to_owned(),
-    })
-}
-
-fn unquote(s: &str) -> Option<String> {
-    let s = s.trim();
-    let inner = s
-        .strip_prefix('"')
-        .and_then(|r| r.strip_suffix('"'))
-        .map_or_else(
-            || s.to_owned(),
-            |r| r.replace("\\\"", "\"").replace("\\\\", "\\"),
-        );
-    let inner: String = inner.chars().filter(|c| !c.is_control()).collect();
-    (!inner.is_empty()).then_some(inner)
-}
-
 /// All envelope recipients of a draft (To, Cc, Bcc), validated and deduplicated.
 pub fn recipients(draft: &Draft) -> Result<Vec<Addr>, String> {
     let mut all = parse_addresses(&draft.to)?;
@@ -265,37 +165,6 @@ pub fn recipients(draft: &Draft) -> Result<Vec<Addr>, String> {
     Ok(dedupe(all))
 }
 
-fn address(a: &Addr) -> Address<'static> {
-    Address::Address(EmailAddress {
-        name: a.name.clone().map(Cow::Owned),
-        email: Cow::Owned(a.email.clone()),
-    })
-}
-
-fn address_list(list: Vec<Addr>) -> Address<'static> {
-    Address::List(list.iter().map(address).collect())
-}
-
-fn message_id(sender: &str, subject: &str) -> String {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let mut h = Sha256::new();
-    h.update(nanos.to_le_bytes());
-    h.update(std::process::id().to_le_bytes());
-    h.update(COUNTER.fetch_add(1, Ordering::Relaxed).to_le_bytes());
-    h.update(subject.as_bytes());
-    let token: String = h
-        .finalize()
-        .iter()
-        .take(12)
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    let domain = sender.rsplit('@').next().unwrap_or("localhost");
-    format!("{token}@{domain}")
-}
-
 /// Wraps long lines at `WRAP_WIDTH`, keeping quote markers and indentation.
 pub fn wrap_for_send(text: &str) -> String {
     text.replace('\r', "")
@@ -303,39 +172,6 @@ pub fn wrap_for_send(text: &str) -> String {
         .map(wrap_line)
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-fn wrap_line(line: &str) -> String {
-    if line.chars().count() <= WRAP_WIDTH {
-        return line.to_owned();
-    }
-    let content_start = line
-        .char_indices()
-        .find(|&(_, c)| c != ' ' && c != '>' && c != '\t')
-        .map_or(line.len(), |(i, _)| i);
-    let (prefix, content) = line.split_at(content_start);
-    if !prefix.contains('>') && (prefix.starts_with("    ") || prefix.starts_with('\t')) {
-        return line.to_owned(); // preformatted
-    }
-    let mut out = String::new();
-    let mut cur = prefix.to_owned();
-    let mut cur_has_word = false;
-    for word in content.split(' ').filter(|w| !w.is_empty()) {
-        let extra = usize::from(cur_has_word) + word.chars().count();
-        if cur_has_word && cur.chars().count() + extra > WRAP_WIDTH {
-            out.push_str(cur.trim_end());
-            out.push('\n');
-            cur = prefix.to_owned();
-            cur_has_word = false;
-        }
-        if cur_has_word {
-            cur.push(' ');
-        }
-        cur.push_str(word);
-        cur_has_word = true;
-    }
-    out.push_str(&cur);
-    out
 }
 
 /// Splits the Attach field into paths: comma separated, `"quoted"` paths may contain commas.
@@ -356,20 +192,6 @@ pub fn parse_paths(text: &str) -> Vec<PathBuf> {
         .map(expand_home)
         .collect()
 }
-
-fn expand_home(p: &str) -> PathBuf {
-    let home = || directories::BaseDirs::new().map(|d| d.home_dir().to_path_buf());
-    match p.strip_prefix('~') {
-        Some("") => home().unwrap_or_else(|| PathBuf::from(p)),
-        Some(rest) if rest.starts_with('/') => home()
-            .map(|h| h.join(rest.trim_start_matches('/')))
-            .unwrap_or_else(|| PathBuf::from(p)),
-        _ => PathBuf::from(p),
-    }
-}
-
-/// Largest single file we are willing to load into memory.
-const MAX_FILE: u64 = 100 * 1024 * 1024;
 
 /// Reads every file named in the Attach field.
 pub fn load_attachments(text: &str) -> Result<Vec<Attachment>, String> {
@@ -517,6 +339,185 @@ pub fn build(
         raw,
         save_to: None,
     })
+}
+
+fn is_me(a: &Addr, me: &[&str]) -> bool {
+    me.iter().any(|m| m.eq_ignore_ascii_case(&a.email))
+}
+
+/// Removes duplicate addresses (case-insensitive), keeping the first of each.
+fn dedupe(list: Vec<Addr>) -> Vec<Addr> {
+    let mut seen: Vec<String> = Vec::new();
+    list.into_iter()
+        .filter(|a| {
+            let key = a.email.to_lowercase();
+            let fresh = !seen.contains(&key);
+            seen.push(key);
+            fresh
+        })
+        .collect()
+}
+
+fn join(list: &[Addr]) -> String {
+    list.iter()
+        .map(Addr::display)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// `Re: x` / `Fwd: x`, without stacking prefixes that are already there.
+fn with_prefix(subject: &str, prefix: &str) -> String {
+    let s = subject.trim();
+    let lower = s.to_lowercase();
+    let has = match prefix {
+        "Re:" => lower.starts_with("re:"),
+        _ => lower.starts_with("fwd:") || lower.starts_with("fw:"),
+    };
+    if has {
+        s.to_owned()
+    } else {
+        format!("{prefix} {s}")
+    }
+}
+
+fn plain_text(mail: &Mail) -> String {
+    match (&mail.text, &mail.html) {
+        (Some(t), _) if !t.trim().is_empty() => t.replace('\r', ""),
+        (_, Some(h)) => html2text::from_read(h.as_bytes(), 78).unwrap_or_default(),
+        _ => String::new(),
+    }
+}
+
+fn quote(text: &str) -> String {
+    text.trim_end()
+        .lines()
+        .map(|l| {
+            if l.trim().is_empty() {
+                ">".to_owned()
+            } else {
+                format!("> {l}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn parse_one(part: &str) -> Result<Addr, String> {
+    let bad = || format!("'{part}' is not a valid address");
+    let (name, email) = match (part.rfind('<'), part.ends_with('>')) {
+        (Some(open), true) => {
+            let name = unquote(part[..open].trim());
+            (name, part[open + 1..part.len() - 1].trim())
+        }
+        (None, false) => (None, part),
+        _ => return Err(bad()),
+    };
+    let valid = email.is_ascii()
+        && !email
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || "<>,;\"()\\".contains(c))
+        && email.matches('@').count() == 1
+        && email.split('@').all(|p| !p.is_empty())
+        && email
+            .rsplit('@')
+            .next()
+            .is_some_and(|d| d.contains('.') || d == "localhost");
+    if !valid {
+        return Err(bad());
+    }
+    Ok(Addr {
+        name,
+        email: email.to_owned(),
+    })
+}
+
+fn unquote(s: &str) -> Option<String> {
+    let s = s.trim();
+    let inner = s
+        .strip_prefix('"')
+        .and_then(|r| r.strip_suffix('"'))
+        .map_or_else(
+            || s.to_owned(),
+            |r| r.replace("\\\"", "\"").replace("\\\\", "\\"),
+        );
+    let inner: String = inner.chars().filter(|c| !c.is_control()).collect();
+    (!inner.is_empty()).then_some(inner)
+}
+
+fn address(a: &Addr) -> Address<'static> {
+    Address::Address(EmailAddress {
+        name: a.name.clone().map(Cow::Owned),
+        email: Cow::Owned(a.email.clone()),
+    })
+}
+
+fn address_list(list: Vec<Addr>) -> Address<'static> {
+    Address::List(list.iter().map(address).collect())
+}
+
+fn message_id(sender: &str, subject: &str) -> String {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let mut h = Sha256::new();
+    h.update(nanos.to_le_bytes());
+    h.update(std::process::id().to_le_bytes());
+    h.update(COUNTER.fetch_add(1, Ordering::Relaxed).to_le_bytes());
+    h.update(subject.as_bytes());
+    let token: String = h
+        .finalize()
+        .iter()
+        .take(12)
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let domain = sender.rsplit('@').next().unwrap_or("localhost");
+    format!("{token}@{domain}")
+}
+
+fn wrap_line(line: &str) -> String {
+    if line.chars().count() <= WRAP_WIDTH {
+        return line.to_owned();
+    }
+    let content_start = line
+        .char_indices()
+        .find(|&(_, c)| c != ' ' && c != '>' && c != '\t')
+        .map_or(line.len(), |(i, _)| i);
+    let (prefix, content) = line.split_at(content_start);
+    if !prefix.contains('>') && (prefix.starts_with("    ") || prefix.starts_with('\t')) {
+        return line.to_owned(); // preformatted
+    }
+    let mut out = String::new();
+    let mut cur = prefix.to_owned();
+    let mut cur_has_word = false;
+    for word in content.split(' ').filter(|w| !w.is_empty()) {
+        let extra = usize::from(cur_has_word) + word.chars().count();
+        if cur_has_word && cur.chars().count() + extra > WRAP_WIDTH {
+            out.push_str(cur.trim_end());
+            out.push('\n');
+            cur = prefix.to_owned();
+            cur_has_word = false;
+        }
+        if cur_has_word {
+            cur.push(' ');
+        }
+        cur.push_str(word);
+        cur_has_word = true;
+    }
+    out.push_str(&cur);
+    out
+}
+
+fn expand_home(p: &str) -> PathBuf {
+    let home = || directories::BaseDirs::new().map(|d| d.home_dir().to_path_buf());
+    let is_sep = |c: char| c == '/' || (cfg!(windows) && c == '\\');
+    match p.strip_prefix('~') {
+        Some("") => home().unwrap_or_else(|| PathBuf::from(p)),
+        Some(rest) if rest.starts_with(is_sep) => home()
+            .map(|h| h.join(rest.trim_start_matches(is_sep)))
+            .unwrap_or_else(|| PathBuf::from(p)),
+        _ => PathBuf::from(p),
+    }
 }
 
 #[cfg(test)]

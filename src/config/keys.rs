@@ -8,6 +8,51 @@ use anyhow::{Context, Result, bail};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde::Deserialize;
 
+const ACTIONS: &[(&str, Action, &str)] = &[
+    ("compose", Action::Compose, "compose"),
+    ("reply", Action::Reply, "reply"),
+    ("reply_all", Action::ReplyAll, "reply all"),
+    ("forward", Action::Forward, "forward"),
+    ("refresh", Action::Refresh, "refresh"),
+    ("accounts", Action::Accounts, "accounts"),
+    ("quit", Action::Quit, "quit"),
+    ("sort", Action::Sort, "cycle sort"),
+    ("reverse", Action::Reverse, "reverse order"),
+    ("unread", Action::Unread, "unread only"),
+    ("delete", Action::Delete, "delete"),
+    ("force_delete", Action::ForceDelete, "delete for good"),
+    ("archive", Action::Archive, "archive"),
+    ("spam", Action::Spam, "spam / not spam"),
+    ("toggle_read", Action::ToggleRead, "read / unread"),
+    ("toggle_star", Action::ToggleStar, "star"),
+    ("starred", Action::Starred, "starred only"),
+    ("search", Action::Search, "search"),
+];
+
+const DEFAULTS: &[(&str, &str)] = &[
+    ("c", "compose"),
+    ("r", "reply"),
+    ("a", "reply_all"),
+    ("f", "forward"),
+    ("d", "delete"),
+    ("D", "force_delete"),
+    ("e", "archive"),
+    ("!", "spam"),
+    ("m", "toggle_read"),
+    ("*", "toggle_star"),
+    ("/", "search"),
+    ("v f", "starred"),
+    ("g", "refresh"),
+    ("A", "accounts"),
+    ("q", "quit"),
+    ("v s", "sort"),
+    ("v o", "reverse"),
+    ("v u", "unread"),
+];
+
+/// Names shown for prefixes that lead to a sub-menu.
+const GROUPS: &[(&str, &str)] = &[("v", "view")];
+
 /// The `[keys]` table in `config.toml`.
 #[derive(Debug, Default, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -125,27 +170,6 @@ pub enum Action {
     Search,
 }
 
-const ACTIONS: &[(&str, Action, &str)] = &[
-    ("compose", Action::Compose, "compose"),
-    ("reply", Action::Reply, "reply"),
-    ("reply_all", Action::ReplyAll, "reply all"),
-    ("forward", Action::Forward, "forward"),
-    ("refresh", Action::Refresh, "refresh"),
-    ("accounts", Action::Accounts, "accounts"),
-    ("quit", Action::Quit, "quit"),
-    ("sort", Action::Sort, "cycle sort"),
-    ("reverse", Action::Reverse, "reverse order"),
-    ("unread", Action::Unread, "unread only"),
-    ("delete", Action::Delete, "delete"),
-    ("force_delete", Action::ForceDelete, "delete for good"),
-    ("archive", Action::Archive, "archive"),
-    ("spam", Action::Spam, "spam / not spam"),
-    ("toggle_read", Action::ToggleRead, "read / unread"),
-    ("toggle_star", Action::ToggleStar, "star"),
-    ("starred", Action::Starred, "starred only"),
-    ("search", Action::Search, "search"),
-];
-
 impl Action {
     fn from_name(name: &str) -> Option<Action> {
         let name = name.trim().to_lowercase().replace('-', "_");
@@ -157,30 +181,6 @@ impl Action {
     }
 }
 
-const DEFAULTS: &[(&str, &str)] = &[
-    ("c", "compose"),
-    ("r", "reply"),
-    ("a", "reply_all"),
-    ("f", "forward"),
-    ("d", "delete"),
-    ("D", "force_delete"),
-    ("e", "archive"),
-    ("!", "spam"),
-    ("m", "toggle_read"),
-    ("*", "toggle_star"),
-    ("/", "search"),
-    ("v f", "starred"),
-    ("g", "refresh"),
-    ("A", "accounts"),
-    ("q", "quit"),
-    ("v s", "sort"),
-    ("v o", "reverse"),
-    ("v u", "unread"),
-];
-
-/// Names shown for prefixes that lead to a sub-menu.
-const GROUPS: &[(&str, &str)] = &[("v", "view")];
-
 pub enum Step {
     Run(Action),
     /// A valid prefix; wait for more keys.
@@ -191,15 +191,6 @@ pub enum Step {
 pub struct Keymap {
     pub leader: Key,
     bindings: Vec<(Vec<Key>, Action)>,
-}
-
-fn parse_sequence(s: &str) -> Result<Vec<Key>> {
-    let keys = s
-        .split_whitespace()
-        .map(Key::parse)
-        .collect::<Result<Vec<_>>>()?;
-    anyhow::ensure!(!keys.is_empty(), "empty key sequence");
-    Ok(keys)
 }
 
 impl Keymap {
@@ -286,6 +277,15 @@ impl Keymap {
         out.sort();
         out
     }
+}
+
+fn parse_sequence(s: &str) -> Result<Vec<Key>> {
+    let keys = s
+        .split_whitespace()
+        .map(Key::parse)
+        .collect::<Result<Vec<_>>>()?;
+    anyhow::ensure!(!keys.is_empty(), "empty key sequence");
+    Ok(keys)
 }
 
 #[cfg(test)]

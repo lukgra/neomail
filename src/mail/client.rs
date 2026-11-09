@@ -50,20 +50,6 @@ pub async fn probe_fingerprint(host: &str, port: u16, security: Security) -> Res
     seen.ok_or(MailError::InvalidPin)
 }
 
-async fn open_tls(
-    host: &str,
-    port: u16,
-    security: Security,
-    config: ClientConfig,
-) -> Result<TlsStream<TcpStream>> {
-    let tcp = connect_tcp(host, port).await?;
-    let tcp = match security {
-        Security::Tls => tcp,
-        Security::Starttls => negotiate_starttls(tcp).await?,
-    };
-    wrap_tls(host, config, tcp).await
-}
-
 pub async fn connect_tcp(host: &str, port: u16) -> Result<TcpStream> {
     TcpStream::connect((host, port)).await.map_err(|e| {
         if e.kind() == std::io::ErrorKind::ConnectionRefused && account::is_loopback(host) {
@@ -87,6 +73,20 @@ pub async fn wrap_tls(
         .connect(name, tcp)
         .await
         .map_err(MailError::Connect)
+}
+
+async fn open_tls(
+    host: &str,
+    port: u16,
+    security: Security,
+    config: ClientConfig,
+) -> Result<TlsStream<TcpStream>> {
+    let tcp = connect_tcp(host, port).await?;
+    let tcp = match security {
+        Security::Tls => tcp,
+        Security::Starttls => negotiate_starttls(tcp).await?,
+    };
+    wrap_tls(host, config, tcp).await
 }
 
 /// Reads the greeting, issues STARTTLS and hands the raw socket back for the
