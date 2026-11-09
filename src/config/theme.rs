@@ -6,68 +6,6 @@ use anyhow::{Context, Result, bail};
 use ratatui::style::{Color, Modifier, Style};
 use serde::Deserialize;
 
-/// The `[theme]` table in `config.toml`. Every colour is optional and overrides the preset.
-///
-/// Colours are `#rrggbb`, a 0-255 palette index, or an ANSI name such as `blue` or `lightcyan`.
-/// `bg`, `selection_bg` and `selection_fg` also accept `none`.
-#[derive(Debug, Default, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ThemeConfig {
-    /// Preset name, see `PRESETS`. Defaults to `default` (plain terminal colours).
-    #[serde(default)]
-    pub name: Option<String>,
-    /// Background of the whole UI; `none` keeps the terminal's own (e.g. transparent).
-    #[serde(default)]
-    pub bg: Option<String>,
-    /// Normal text.
-    #[serde(default)]
-    pub text: Option<String>,
-    /// Hints, quotes and link numbers.
-    #[serde(default)]
-    pub text_dim: Option<String>,
-    /// Unread counts and links.
-    #[serde(default)]
-    pub accent: Option<String>,
-    #[serde(default)]
-    pub border: Option<String>,
-    #[serde(default)]
-    pub border_focused: Option<String>,
-    #[serde(default)]
-    pub selection_bg: Option<String>,
-    #[serde(default)]
-    pub selection_fg: Option<String>,
-    /// Code and preformatted text.
-    #[serde(default)]
-    pub code: Option<String>,
-    /// Image placeholders in message bodies.
-    #[serde(default)]
-    pub image: Option<String>,
-}
-
-#[derive(Debug, Clone)]
-pub struct Theme {
-    /// `None` leaves the terminal background untouched.
-    pub bg: Option<Color>,
-    pub text: Color,
-    pub text_dim: Color,
-    pub accent: Color,
-    pub border: Color,
-    pub border_focused: Color,
-    /// `None` falls back to reverse video.
-    pub selection_bg: Option<Color>,
-    pub selection_fg: Option<Color>,
-    pub code: Color,
-    pub image: Color,
-    truecolor: bool,
-}
-
-const fn rgb(hex: u32) -> Color {
-    Color::Rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
-}
-
-/// Palette for a preset: (bg, text, dim, border, focused border, selection, accent, code, image).
-struct Palette(u32, u32, u32, u32, u32, u32, u32, u32, u32);
-
 const PRESETS: &[(&str, Palette)] = &[
     (
         "catppuccin-mocha",
@@ -127,102 +65,59 @@ const PRESETS: &[(&str, Palette)] = &[
     ),
 ];
 
-pub fn preset_names() -> impl Iterator<Item = &'static str> {
-    std::iter::once("default").chain(PRESETS.iter().map(|(n, _)| *n))
+/// The `[theme]` table in `config.toml`. Every colour is optional and overrides the preset.
+///
+/// Colours are `#rrggbb`, a 0-255 palette index, or an ANSI name such as `blue` or `lightcyan`.
+/// `bg`, `selection_bg` and `selection_fg` also accept `none`.
+#[derive(Debug, Default, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ThemeConfig {
+    /// Preset name, see `PRESETS`. Defaults to `default` (plain terminal colours).
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Background of the whole UI; `none` keeps the terminal's own (e.g. transparent).
+    #[serde(default)]
+    pub bg: Option<String>,
+    /// Normal text.
+    #[serde(default)]
+    pub text: Option<String>,
+    /// Hints, quotes and link numbers.
+    #[serde(default)]
+    pub text_dim: Option<String>,
+    /// Unread counts and links.
+    #[serde(default)]
+    pub accent: Option<String>,
+    #[serde(default)]
+    pub border: Option<String>,
+    #[serde(default)]
+    pub border_focused: Option<String>,
+    #[serde(default)]
+    pub selection_bg: Option<String>,
+    #[serde(default)]
+    pub selection_fg: Option<String>,
+    /// Code and preformatted text.
+    #[serde(default)]
+    pub code: Option<String>,
+    /// Image placeholders in message bodies.
+    #[serde(default)]
+    pub image: Option<String>,
 }
 
-/// Plain terminal colours: the look neomail had before themes existed.
-fn default_theme() -> Theme {
-    Theme {
-        bg: None,
-        text: Color::Reset,
-        text_dim: Color::DarkGray,
-        accent: Color::Cyan,
-        border: Color::Reset,
-        border_focused: Color::Cyan,
-        selection_bg: None,
-        selection_fg: None,
-        code: Color::Yellow,
-        image: Color::Magenta,
-        truecolor: true,
-    }
-}
-
-fn preset(name: &str) -> Result<Theme> {
-    let key = name.trim().to_lowercase().replace([' ', '_'], "-");
-    let key = match key.as_str() {
-        "default" => return Ok(default_theme()),
-        "catppuccin" => "catppuccin-mocha",
-        "catppuccin-frappé" => "catppuccin-frappe",
-        "tokyonight" => "tokyo-night",
-        k => k,
-    };
-    let Some((_, p)) = PRESETS.iter().find(|(n, _)| *n == key) else {
-        let all: Vec<_> = preset_names().collect();
-        bail!("unknown theme '{name}'; available: {}", all.join(", "));
-    };
-    Ok(Theme {
-        bg: Some(rgb(p.0)),
-        text: rgb(p.1),
-        text_dim: rgb(p.2),
-        accent: rgb(p.6),
-        border: rgb(p.3),
-        border_focused: rgb(p.4),
-        selection_bg: Some(rgb(p.5)),
-        selection_fg: None,
-        code: rgb(p.7),
-        image: rgb(p.8),
-        truecolor: true,
-    })
-}
-
-fn parse_color(field: &str, value: &str) -> Result<Color> {
-    Color::from_str(value.trim()).map_err(|_| {
-        anyhow::anyhow!(
-            "theme.{field}: '{value}' is not a colour (use #rrggbb, 0-255, or a name like 'blue')"
-        )
-    })
-}
-
-/// Like `parse_color`, but `none` means "not set".
-fn parse_optional(field: &str, value: &str) -> Result<Option<Color>> {
-    match value.trim().to_lowercase().as_str() {
-        "none" | "transparent" | "" => Ok(None),
-        _ => parse_color(field, value).map(Some),
-    }
-}
-
-fn supports_truecolor() -> bool {
-    std::env::var("COLORTERM").is_ok_and(|v| v == "truecolor" || v == "24bit")
-}
-
-/// Nearest xterm-256 palette entry (6x6x6 cube or grayscale ramp).
-fn to_indexed(r: u8, g: u8, b: u8) -> u8 {
-    let cube = |v: u8| -> u8 {
-        if v < 48 {
-            0
-        } else if v < 115 {
-            1
-        } else {
-            (v - 35) / 40
-        }
-    };
-    let level = |c: u8| -> i32 { if c == 0 { 0 } else { 55 + 40 * i32::from(c) } };
-    let (cr, cg, cb) = (cube(r), cube(g), cube(b));
-    let dist = |a: (i32, i32, i32)| -> i32 {
-        let (dr, dg, db) = (a.0 - i32::from(r), a.1 - i32::from(g), a.2 - i32::from(b));
-        dr * dr + dg * dg + db * db
-    };
-    let cube_dist = dist((level(cr), level(cg), level(cb)));
-
-    let avg = (u32::from(r) + u32::from(g) + u32::from(b)) / 3;
-    let gray_i = (avg.saturating_sub(3) / 10).min(23) as u8;
-    let gv = 8 + 10 * i32::from(gray_i);
-    if dist((gv, gv, gv)) < cube_dist {
-        232 + gray_i
-    } else {
-        16 + 36 * cr + 6 * cg + cb
-    }
+#[derive(Debug, Clone)]
+pub struct Theme {
+    /// `None` leaves the terminal background untouched.
+    pub bg: Option<Color>,
+    pub text: Color,
+    pub text_dim: Color,
+    pub accent: Color,
+    pub border: Color,
+    pub border_focused: Color,
+    /// `None` falls back to reverse video.
+    pub selection_bg: Option<Color>,
+    pub selection_fg: Option<Color>,
+    pub code: Color,
+    pub image: Color,
+    truecolor: bool,
 }
 
 impl Theme {
@@ -330,6 +225,111 @@ impl Theme {
             Style::default().add_modifier(Modifier::UNDERLINED)
         };
         (self.border_style(focused), highlight)
+    }
+}
+
+pub fn preset_names() -> impl Iterator<Item = &'static str> {
+    std::iter::once("default").chain(PRESETS.iter().map(|(n, _)| *n))
+}
+
+const fn rgb(hex: u32) -> Color {
+    Color::Rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
+}
+
+/// Palette for a preset: (bg, text, dim, border, focused border, selection, accent, code, image).
+struct Palette(u32, u32, u32, u32, u32, u32, u32, u32, u32);
+
+/// Plain terminal colours: the look neomail had before themes existed.
+fn default_theme() -> Theme {
+    Theme {
+        bg: None,
+        text: Color::Reset,
+        text_dim: Color::DarkGray,
+        accent: Color::Cyan,
+        border: Color::Reset,
+        border_focused: Color::Cyan,
+        selection_bg: None,
+        selection_fg: None,
+        code: Color::Yellow,
+        image: Color::Magenta,
+        truecolor: true,
+    }
+}
+
+fn preset(name: &str) -> Result<Theme> {
+    let key = name.trim().to_lowercase().replace([' ', '_'], "-");
+    let key = match key.as_str() {
+        "default" => return Ok(default_theme()),
+        "catppuccin" => "catppuccin-mocha",
+        "catppuccin-frappé" => "catppuccin-frappe",
+        "tokyonight" => "tokyo-night",
+        k => k,
+    };
+    let Some((_, p)) = PRESETS.iter().find(|(n, _)| *n == key) else {
+        let all: Vec<_> = preset_names().collect();
+        bail!("unknown theme '{name}'; available: {}", all.join(", "));
+    };
+    Ok(Theme {
+        bg: Some(rgb(p.0)),
+        text: rgb(p.1),
+        text_dim: rgb(p.2),
+        accent: rgb(p.6),
+        border: rgb(p.3),
+        border_focused: rgb(p.4),
+        selection_bg: Some(rgb(p.5)),
+        selection_fg: None,
+        code: rgb(p.7),
+        image: rgb(p.8),
+        truecolor: true,
+    })
+}
+
+fn parse_color(field: &str, value: &str) -> Result<Color> {
+    Color::from_str(value.trim()).map_err(|_| {
+        anyhow::anyhow!(
+            "theme.{field}: '{value}' is not a colour (use #rrggbb, 0-255, or a name like 'blue')"
+        )
+    })
+}
+
+/// Like `parse_color`, but `none` means "not set".
+fn parse_optional(field: &str, value: &str) -> Result<Option<Color>> {
+    match value.trim().to_lowercase().as_str() {
+        "none" | "transparent" | "" => Ok(None),
+        _ => parse_color(field, value).map(Some),
+    }
+}
+
+fn supports_truecolor() -> bool {
+    std::env::var("COLORTERM").is_ok_and(|v| v == "truecolor" || v == "24bit")
+}
+
+/// Nearest xterm-256 palette entry (6x6x6 cube or grayscale ramp).
+fn to_indexed(r: u8, g: u8, b: u8) -> u8 {
+    let cube = |v: u8| -> u8 {
+        if v < 48 {
+            0
+        } else if v < 115 {
+            1
+        } else {
+            (v - 35) / 40
+        }
+    };
+    let level = |c: u8| -> i32 { if c == 0 { 0 } else { 55 + 40 * i32::from(c) } };
+    let (cr, cg, cb) = (cube(r), cube(g), cube(b));
+    let dist = |a: (i32, i32, i32)| -> i32 {
+        let (dr, dg, db) = (a.0 - i32::from(r), a.1 - i32::from(g), a.2 - i32::from(b));
+        dr * dr + dg * dg + db * db
+    };
+    let cube_dist = dist((level(cr), level(cg), level(cb)));
+
+    let avg = (u32::from(r) + u32::from(g) + u32::from(b)) / 3;
+    let gray_i = (avg.saturating_sub(3) / 10).min(23) as u8;
+    let gv = 8 + 10 * i32::from(gray_i);
+    if dist((gv, gv, gv)) < cube_dist {
+        232 + gray_i
+    } else {
+        16 + 36 * cr + 6 * cg + cb
     }
 }
 

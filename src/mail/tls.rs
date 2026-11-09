@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use tokio_rustls::rustls::{
     self, ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme,
     client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
-    crypto::{CryptoProvider, aws_lc_rs},
+    crypto::{CryptoProvider, ring},
     pki_types::{CertificateDer, ServerName, UnixTime},
 };
 
@@ -63,7 +63,7 @@ fn with_verifier(expected: Option<Fingerprint>, capture: Option<Capture>) -> Cli
     let verifier = PinVerifier {
         expected,
         capture,
-        provider: Arc::new(aws_lc_rs::default_provider()),
+        provider: Arc::new(ring::default_provider()),
     };
     ClientConfig::builder()
         .dangerous()

@@ -116,30 +116,6 @@ impl Compose {
     }
 }
 
-/// Tab completion in the Attach field. Returns a status note when it did anything,
-/// or `None` when there is nothing to complete (so Tab moves on).
-fn complete_attach(field: &mut Editor) -> Option<String> {
-    let text = field.text();
-    let (head, token) = compose::split_last_path(&text);
-    if token.is_empty() {
-        return None;
-    }
-    let (done, names) = compose::complete_path(token);
-    if names.is_empty() || (done == token && names.len() == 1) {
-        return None;
-    }
-    if done != token {
-        field.set_text(&format!("{head}{done}"));
-    }
-    Some(if names.len() > 1 {
-        let shown: Vec<&str> = names.iter().take(8).map(String::as_str).collect();
-        let more = if names.len() > 8 { " ..." } else { "" };
-        format!("{}{more}", shown.join("  "))
-    } else {
-        String::new()
-    })
-}
-
 impl App {
     fn sender(&self) -> Sender {
         let a = self.account();
@@ -332,6 +308,30 @@ impl App {
         self.set_stage(Stage::Editing);
         self.status = format!("send failed: {error}");
     }
+}
+
+/// Tab completion in the Attach field. Returns a status note when it did anything,
+/// or `None` when there is nothing to complete (so Tab moves on).
+fn complete_attach(field: &mut Editor) -> Option<String> {
+    let text = field.text();
+    let (head, token) = compose::split_last_path(&text);
+    if token.is_empty() {
+        return None;
+    }
+    let (done, names) = compose::complete_path(token);
+    if names.is_empty() || (done == token && names.len() == 1) {
+        return None;
+    }
+    if done != token {
+        field.set_text(&format!("{head}{done}"));
+    }
+    Some(if names.len() > 1 {
+        let shown: Vec<&str> = names.iter().take(8).map(String::as_str).collect();
+        let more = if names.len() > 8 { " ..." } else { "" };
+        format!("{}{more}", shown.join("  "))
+    } else {
+        String::new()
+    })
 }
 
 #[cfg(test)]

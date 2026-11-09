@@ -2,6 +2,18 @@
 
 A terminal IMAP email client built with [ratatui](https://ratatui.rs).
 
+## Install
+
+```sh
+cargo install --path .     # from a checkout
+```
+
+Runs on macOS, Linux and Windows. Passwords go in the OS keychain (macOS
+Keychain, Windows Credential Manager, or a Secret Service provider such as GNOME
+Keyring or KeePassXC on Linux, which must be running and unlocked).
+Configuration lives in `~/.config/neomail/` (or `$XDG_CONFIG_HOME`), and on
+Windows in `%APPDATA%\neomail\config`.
+
 ## Accounts
 
 Accounts are added inside the app. On the first start neomail opens the

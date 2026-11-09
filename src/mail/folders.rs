@@ -8,65 +8,6 @@ use crate::mail::client::Session;
 use crate::mail::error::Result;
 use crate::mail::model::{Folder, Role};
 
-/// IMAP folder names use "modified UTF-7" (e.g. "&AUI-" = "ł"). Decode for display.
-fn decode_utf7(s: &str) -> String {
-    let mut out = String::new();
-    let mut rest = s;
-    while let Some(i) = rest.find('&') {
-        out.push_str(&rest[..i]);
-        rest = &rest[i + 1..];
-        let Some(end) = rest.find('-') else {
-            out.push('&');
-            out.push_str(rest);
-            return out;
-        };
-        let chunk = &rest[..end];
-        rest = &rest[end + 1..];
-        if chunk.is_empty() {
-            out.push('&');
-            continue;
-        }
-        let b64 = chunk.replace(',', "/");
-        match base64::engine::general_purpose::STANDARD_NO_PAD.decode(b64) {
-            Ok(bytes) => {
-                let units: Vec<u16> = bytes
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .map(|c| u16::from_be_bytes(*c))
-                    .collect();
-                out.push_str(&String::from_utf16_lossy(&units));
-            }
-            Err(_) => {
-                out.push('&');
-                out.push_str(chunk);
-                out.push('-');
-            }
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
-fn guess_role(leaf: &str) -> Role {
-    let l = leaf.to_lowercase();
-    if l == "inbox" {
-        Role::Inbox
-    } else if l.contains("draft") || l.contains("robocz") {
-        Role::Drafts
-    } else if l.contains("sent") || l.contains("wysłan") || l.contains("wyslan") {
-        Role::Sent
-    } else if l.contains("trash") || l.contains("deleted") || l.contains("kosz") {
-        Role::Trash
-    } else if l.contains("junk") || l.contains("spam") {
-        Role::Junk
-    } else if l.contains("archiv") || l.contains("archiw") {
-        Role::Archive
-    } else {
-        Role::Other
-    }
-}
-
 pub async fn list_folders(s: &mut Session) -> Result<Vec<Folder>> {
     let names: Vec<_> = s.list(Some(""), Some("*")).await?.try_collect().await?;
     let mut folders = Vec::new();
@@ -124,6 +65,65 @@ pub async fn list_folders(s: &mut Session) -> Result<Vec<Folder>> {
             .and_then(|m| m.unseen);
     }
     Ok(folders)
+}
+
+/// IMAP folder names use "modified UTF-7" (e.g. "&AUI-" = "ł"). Decode for display.
+fn decode_utf7(s: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(i) = rest.find('&') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i + 1..];
+        let Some(end) = rest.find('-') else {
+            out.push('&');
+            out.push_str(rest);
+            return out;
+        };
+        let chunk = &rest[..end];
+        rest = &rest[end + 1..];
+        if chunk.is_empty() {
+            out.push('&');
+            continue;
+        }
+        let b64 = chunk.replace(',', "/");
+        match base64::engine::general_purpose::STANDARD_NO_PAD.decode(b64) {
+            Ok(bytes) => {
+                let units: Vec<u16> = bytes
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|c| u16::from_be_bytes(*c))
+                    .collect();
+                out.push_str(&String::from_utf16_lossy(&units));
+            }
+            Err(_) => {
+                out.push('&');
+                out.push_str(chunk);
+                out.push('-');
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn guess_role(leaf: &str) -> Role {
+    let l = leaf.to_lowercase();
+    if l == "inbox" {
+        Role::Inbox
+    } else if l.contains("draft") || l.contains("robocz") {
+        Role::Drafts
+    } else if l.contains("sent") || l.contains("wysłan") || l.contains("wyslan") {
+        Role::Sent
+    } else if l.contains("trash") || l.contains("deleted") || l.contains("kosz") {
+        Role::Trash
+    } else if l.contains("junk") || l.contains("spam") {
+        Role::Junk
+    } else if l.contains("archiv") || l.contains("archiw") {
+        Role::Archive
+    } else {
+        Role::Other
+    }
 }
 
 #[cfg(test)]

@@ -19,6 +19,16 @@ use crate::app::{App, Mode};
 use crate::config::theme::Theme;
 use crate::ui::editor::Editor;
 
+const NAME: usize = 0;
+const USERNAME: usize = 1;
+const PASSWORD: usize = 2;
+const HOST: usize = 3;
+const PORT: usize = 4;
+const DISPLAY_NAME: usize = 5;
+const EMAIL: usize = 6;
+const SMTP_HOST: usize = 7;
+const SMTP_PORT: usize = 8;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Row {
     Preset,
@@ -95,16 +105,6 @@ impl Row {
     }
 }
 
-const NAME: usize = 0;
-const USERNAME: usize = 1;
-const PASSWORD: usize = 2;
-const HOST: usize = 3;
-const PORT: usize = 4;
-const DISPLAY_NAME: usize = 5;
-const EMAIL: usize = 6;
-const SMTP_HOST: usize = 7;
-const SMTP_PORT: usize = 8;
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Stage {
     Editing,
@@ -120,12 +120,6 @@ pub enum Outcome {
     Pending,
     Cancelled,
     Saved(Box<Account>),
-}
-
-enum Msg {
-    Cert(u64, Result<String, String>),
-    Progress(u64, String),
-    Checked(u64, Result<SecretString, String>),
 }
 
 pub struct Wizard {
@@ -485,7 +479,7 @@ impl Wizard {
                         let name = account.name.clone();
                         tokio::task::spawn_blocking(move || auth::get_password(&name))
                             .await?
-                            .context("could not read the password from the system keychain")?
+                            .map_err(|e| anyhow::anyhow!(auth::explain(&e)))?
                     }
                 };
                 setup::check_imap(&account, &password).await?;
@@ -535,7 +529,7 @@ impl Wizard {
         let account = self.draft.clone().context("nothing to save")?;
         if self.password_typed {
             auth::set_password(&account.name, password)
-                .context("could not store the password in the system keychain")?;
+                .map_err(|e| anyhow::anyhow!(auth::explain(&e)))?;
         }
         let mut store = Accounts::load()?;
         match store.accounts.iter_mut().find(|a| a.name == account.name) {
@@ -727,6 +721,12 @@ pub async fn onboarding(term: &mut DefaultTerminal, theme: &Theme) -> anyhow::Re
             Outcome::Saved(_) => return Ok(true),
         }
     }
+}
+
+enum Msg {
+    Cert(u64, Result<String, String>),
+    Progress(u64, String),
+    Checked(u64, Result<SecretString, String>),
 }
 
 #[cfg(test)]

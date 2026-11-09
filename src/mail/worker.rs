@@ -115,8 +115,9 @@ async fn load_password(account: &Account) -> Result<SecretString> {
         .map_err(|e| MailError::Credentials(e.to_string()))?
         .map_err(|e| {
             MailError::Credentials(format!(
-                "no usable password for '{}' ({e}); run `neomail account add`",
-                account.name
+                "no usable password for '{}': {}",
+                account.name,
+                auth::explain(&e)
             ))
         })
 }

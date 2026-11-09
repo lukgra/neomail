@@ -4,14 +4,6 @@ use crate::app::{App, Mode, PendingDelete};
 use crate::mail::{Command, HEADER_PAGE, MailFlag, Role};
 use crate::ui::editor::Editor;
 
-/// The messages an action applies to.
-struct Targets {
-    folder: String,
-    uids: Vec<u32>,
-    /// What to call them in messages: the subject, or "3 messages".
-    label: String,
-}
-
 impl App {
     /// The marked messages, else the one under the cursor, else the open one.
     fn targets(&self) -> Option<Targets> {
@@ -386,6 +378,14 @@ impl App {
     pub(super) fn next_page(&self) -> u32 {
         u32::try_from(self.headers.len() / HEADER_PAGE).unwrap_or(u32::MAX)
     }
+}
+
+/// The messages an action applies to.
+struct Targets {
+    folder: String,
+    uids: Vec<u32>,
+    /// What to call them in messages: the subject, or "3 messages".
+    label: String,
 }
 
 #[cfg(test)]

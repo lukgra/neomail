@@ -55,13 +55,6 @@ pub fn clean_password(preset: Preset, raw: &str) -> SecretString {
     SecretString::from(password)
 }
 
-fn parse_port(text: &str, what: &str) -> Result<u16> {
-    match text.trim().parse::<u16>() {
-        Ok(port) if port > 0 => Ok(port),
-        _ => anyhow::bail!("{what} port must be a number from 1 to 65535"),
-    }
-}
-
 /// Validates the form. `taken` lists the names of the other accounts; `existing`
 /// is the account being edited, whose certificate pin and SMTP login are kept.
 pub fn build(
@@ -141,6 +134,13 @@ pub async fn check_smtp(account: &Account, password: &SecretString) -> Result<()
     smtp::check(account, password)
         .await
         .context("SMTP login failed")
+}
+
+fn parse_port(text: &str, what: &str) -> Result<u16> {
+    match text.trim().parse::<u16>() {
+        Ok(port) if port > 0 => Ok(port),
+        _ => anyhow::bail!("{what} port must be a number from 1 to 65535"),
+    }
 }
 
 #[cfg(test)]

@@ -17,39 +17,12 @@ use crate::config::display::ViewOptions;
 use crate::config::keys::{Keymap, KeysConfig};
 use crate::config::theme::{Theme, ThemeConfig};
 
-/// The file as written. Unknown keys are errors so typos don't go unnoticed.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-struct Config {
-    display: ViewOptions,
-    behavior: Behavior,
-    theme: ThemeConfig,
-    keys: KeysConfig,
-    // Accounts used to live in this file; they are moved to `accounts.toml`
-    // (see `account::store`), so just accept and ignore them.
-    #[serde(rename = "account")]
-    _accounts: Option<toml::Value>,
-    #[serde(rename = "default")]
-    _default: Option<toml::Value>,
-}
-
 /// The validated settings the app runs with.
 pub struct Settings {
     pub view: ViewOptions,
     pub behavior: Behavior,
     pub theme: Theme,
     pub keymap: Keymap,
-}
-
-impl Config {
-    fn resolve(self) -> Result<Settings> {
-        Ok(Settings {
-            view: self.display,
-            behavior: self.behavior,
-            theme: Theme::from_config(&self.theme).context("[theme]")?,
-            keymap: Keymap::from_config(&self.keys).context("[keys]")?,
-        })
-    }
 }
 
 impl Default for Settings {
@@ -60,10 +33,18 @@ impl Default for Settings {
     }
 }
 
-/// `$NEOMAIL_CONFIG`, else `$XDG_CONFIG_HOME/neomail/config.toml`, else `~/.config/neomail/config.toml`.
+/// `$NEOMAIL_CONFIG`, else `$XDG_CONFIG_HOME/neomail/config.toml`, else
+/// `~/.config/neomail/config.toml`. On Windows the platform's own config
+/// directory (`%APPDATA%\neomail\config`) is used instead.
 pub fn path() -> Result<PathBuf> {
     if let Some(p) = std::env::var_os("NEOMAIL_CONFIG").filter(|v| !v.is_empty()) {
         return Ok(PathBuf::from(p));
+    }
+    if cfg!(windows) {
+        return Ok(ProjectDirs::from("", "", "neomail")
+            .context("cannot determine the config directory")?
+            .config_dir()
+            .join("config.toml"));
     }
     let base = match std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
         Some(dir) => PathBuf::from(dir),
@@ -73,12 +54,6 @@ pub fn path() -> Result<PathBuf> {
             .join(".config"),
     };
     Ok(base.join("neomail").join("config.toml"))
-}
-
-/// Where earlier versions kept the config (e.g. ~/Library/Application Support on macOS).
-fn legacy_path() -> Option<PathBuf> {
-    let dirs = ProjectDirs::from("", "", "neomail")?;
-    Some(dirs.config_dir().join("config.toml"))
 }
 
 /// Copies a config from the old platform-specific location to `path` if `path` doesn't exist yet.
@@ -115,6 +90,42 @@ pub fn load() -> Result<Settings> {
     config
         .resolve()
         .with_context(|| format!("invalid {}", path.display()))
+}
+
+/// The file as written. Unknown keys are errors so typos don't go unnoticed.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Config {
+    display: ViewOptions,
+    behavior: Behavior,
+    theme: ThemeConfig,
+    keys: KeysConfig,
+    // Accounts used to live in this file; they are moved to `accounts.toml`
+    // (see `account::store`), so just accept and ignore them.
+    #[serde(rename = "account")]
+    _accounts: Option<toml::Value>,
+    #[serde(rename = "default")]
+    _default: Option<toml::Value>,
+}
+
+impl Config {
+    fn resolve(self) -> Result<Settings> {
+        Ok(Settings {
+            view: self.display,
+            behavior: self.behavior,
+            theme: Theme::from_config(&self.theme).context("[theme]")?,
+            keymap: Keymap::from_config(&self.keys).context("[keys]")?,
+        })
+    }
+}
+
+/// Where earlier versions kept the config (e.g. ~/Library/Application Support on macOS).
+fn legacy_path() -> Option<PathBuf> {
+    if cfg!(windows) {
+        return None;
+    }
+    let dirs = ProjectDirs::from("", "", "neomail")?;
+    Some(dirs.config_dir().join("config.toml"))
 }
 
 #[cfg(test)]

@@ -12,14 +12,6 @@ use crate::ui::popups;
 
 const LABEL_WIDTH: u16 = 18;
 
-fn choice(value: &str, focused: bool) -> String {
-    if focused {
-        format!("< {value} >")
-    } else {
-        value.to_owned()
-    }
-}
-
 pub fn draw_form(f: &mut Frame, w: &mut Wizard, theme: &Theme, area: Rect) {
     f.render_widget(Block::new().style(theme.base()), area);
     let block = Block::bordered()
@@ -116,6 +108,14 @@ pub fn draw_form(f: &mut Frame, w: &mut Wizard, theme: &Theme, area: Rect) {
             ];
             popups::draw_message(f, area, "Trust this certificate?", &lines, theme);
         }
+    }
+}
+
+fn choice(value: &str, focused: bool) -> String {
+    if focused {
+        format!("< {value} >")
+    } else {
+        value.to_owned()
     }
 }
 

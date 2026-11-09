@@ -13,52 +13,6 @@ use crate::mail::model::{Addr, Attachment, Header, HeaderPage, Mail, MailFlag, R
 /// Messages fetched per page.
 pub const HEADER_PAGE: usize = 50;
 
-fn fmt_date(d: Option<&DateTime>) -> String {
-    d.map(|d| {
-        format!(
-            "{:04}-{:02}-{:02} {:02}:{:02}",
-            d.year, d.month, d.day, d.hour, d.minute
-        )
-    })
-    .unwrap_or_default()
-}
-
-/// "Name <addr>" for every address, joined by commas.
-fn fmt_addrs(a: Option<&Address>) -> String {
-    let Some(a) = a else { return String::new() };
-    a.iter()
-        .map(|x| match (x.name(), x.address()) {
-            (Some(n), Some(addr)) => format!("{n} <{addr}>"),
-            (None, Some(addr)) => addr.to_string(),
-            (Some(n), None) => n.to_string(),
-            _ => String::new(),
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-fn addr_list(a: Option<&Address>) -> Vec<Addr> {
-    a.map(|a| {
-        a.iter()
-            .filter_map(|x| {
-                Some(Addr {
-                    name: x.name().map(str::to_owned).filter(|n| !n.is_empty()),
-                    email: x.address()?.to_owned(),
-                })
-            })
-            .collect()
-    })
-    .unwrap_or_default()
-}
-
-/// Display name (or bare address) of the first entry, for compact list rows.
-fn first_name(a: Option<&Address>) -> String {
-    a.and_then(|a| a.first())
-        .and_then(|a| a.name().or_else(|| a.address()))
-        .unwrap_or_default()
-        .to_owned()
-}
-
 /// Every UID in a folder, newest first by the server's `INTERNALDATE`.
 ///
 /// Sequence numbers and UIDs follow the order the server stored messages in,
@@ -67,28 +21,6 @@ fn first_name(a: Option<&Address>) -> String {
 pub struct FolderIndex {
     pub folder: String,
     pub uids: Vec<u32>,
-}
-
-async fn index_folder(s: &mut Session, folder: &str) -> Result<FolderIndex> {
-    let mb = s.select(folder).await?;
-    let mut uids = Vec::new();
-    if mb.exists > 0 {
-        let fetches: Vec<_> = s
-            .fetch("1:*", "(UID INTERNALDATE)")
-            .await?
-            .try_collect()
-            .await?;
-        let mut entries: Vec<(i64, u32)> = fetches
-            .iter()
-            .filter_map(|f| Some((f.internal_date().map_or(0, |d| d.timestamp()), f.uid?)))
-            .collect();
-        entries.sort_unstable_by_key(|&e| std::cmp::Reverse(e));
-        uids = entries.into_iter().map(|(_, uid)| uid).collect();
-    }
-    Ok(FolderIndex {
-        folder: folder.to_owned(),
-        uids,
-    })
 }
 
 /// One page of headers, newest first. Page 0 (or a folder change) rebuilds the
@@ -104,81 +36,6 @@ pub async fn fetch_headers(
         *index = Some(index_folder(s, folder).await?);
     }
     index_page(s, index.as_ref(), folder, page).await
-}
-
-async fn index_page(
-    s: &mut Session,
-    index: Option<&FolderIndex>,
-    folder: &str,
-    page: u32,
-) -> Result<HeaderPage> {
-    let Some(index) = index else {
-        return Ok(HeaderPage {
-            headers: vec![],
-            has_more: false,
-        });
-    };
-
-    let start = (page as usize).saturating_mul(HEADER_PAGE);
-    let end = start.saturating_add(HEADER_PAGE).min(index.uids.len());
-    let Some(uids) = index.uids.get(start..end).filter(|u| !u.is_empty()) else {
-        return Ok(HeaderPage {
-            headers: vec![],
-            has_more: false,
-        });
-    };
-    let has_more = end < index.uids.len();
-
-    // Another command may have selected a different mailbox since indexing.
-    s.select(folder).await?;
-    let set = uids
-        .iter()
-        .map(u32::to_string)
-        .collect::<Vec<_>>()
-        .join(",");
-    let fetches: Vec<_> = s
-        .uid_fetch(set, "(UID FLAGS INTERNALDATE BODY.PEEK[HEADER])")
-        .await?
-        .try_collect()
-        .await?;
-
-    let parser = MessageParser::default();
-    let mut headers = Vec::with_capacity(fetches.len());
-    for f in &fetches {
-        let (Some(uid), Some(raw)) = (f.uid, f.header()) else {
-            continue;
-        };
-        let Some(msg) = parser.parse(raw) else {
-            continue;
-        };
-        // A missing or unparsable Date header falls back to the server's receive time.
-        let timestamp = msg
-            .date()
-            .map(DateTime::to_timestamp)
-            .or_else(|| f.internal_date().map(|d| d.timestamp()))
-            .unwrap_or(0);
-        headers.push(Header {
-            uid,
-            seen: f.flags().any(|fl| matches!(fl, Flag::Seen)),
-            flagged: f.flags().any(|fl| matches!(fl, Flag::Flagged)),
-            from: first_name(msg.from()),
-            to: first_name(msg.to()),
-            subject: msg.subject().unwrap_or("(no subject)").to_owned(),
-            date: fmt_date(msg.date()),
-            timestamp,
-        });
-    }
-    // The server answers in UID order; restore the date order of the index.
-    let position: HashMap<u32, usize> = uids.iter().enumerate().map(|(i, &u)| (u, i)).collect();
-    headers.sort_by_key(|h| position.get(&h.uid).copied().unwrap_or(usize::MAX));
-    Ok(HeaderPage { headers, has_more })
-}
-
-fn uid_set(uids: &[u32]) -> String {
-    uids.iter()
-        .map(u32::to_string)
-        .collect::<Vec<_>>()
-        .join(",")
 }
 
 /// Moves messages with `MOVE` when the server has it, else copy + delete.
@@ -198,21 +55,6 @@ pub async fn delete_messages(s: &mut Session, folder: &str, uids: &[u32]) -> Res
     s.select(folder).await?;
     let caps = s.capabilities().await?;
     remove_selected(s, &uid_set(uids), caps.has_str("UIDPLUS")).await
-}
-
-/// Flags messages in the selected folder as deleted and expunges them.
-async fn remove_selected(s: &mut Session, set: &str, uid_plus: bool) -> Result<()> {
-    let _: Vec<_> = s
-        .uid_store(set, "+FLAGS (\\Deleted)")
-        .await?
-        .try_collect()
-        .await?;
-    if uid_plus {
-        let _: Vec<_> = s.uid_expunge(set).await?.try_collect().await?;
-    } else {
-        let _: Vec<_> = s.expunge().await?.try_collect().await?;
-    }
-    Ok(())
 }
 
 pub async fn set_flag(
@@ -273,44 +115,6 @@ pub async fn search(
     index_page(s, index.as_ref(), folder, 0).await
 }
 
-/// Splits on whitespace, keeping `"quoted phrases"` (and `key:"a phrase"`) together.
-fn tokens(query: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let (mut cur, mut quoted) = (String::new(), false);
-    for c in query.chars() {
-        match c {
-            '"' => quoted = !quoted,
-            c if c.is_whitespace() && !quoted => {
-                if !cur.is_empty() {
-                    out.push(std::mem::take(&mut cur));
-                }
-            }
-            c => cur.push(c),
-        }
-    }
-    if !cur.is_empty() {
-        out.push(cur);
-    }
-    out
-}
-
-fn quote(s: &str) -> String {
-    let clean: String = s.chars().filter(|c| !c.is_control()).collect();
-    format!("\"{}\"", clean.replace('\\', "\\\\").replace('"', "\\\""))
-}
-
-/// `2026-01-31` -> `31-Jan-2026`.
-fn imap_date(s: &str) -> Option<String> {
-    const MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
-    let mut p = s.split('-');
-    let (y, m, d) = (p.next()?, p.next()?, p.next()?);
-    let (y, m, d): (u32, usize, u32) = (y.parse().ok()?, m.parse().ok()?, d.parse().ok()?);
-    (p.next().is_none() && (1..=12).contains(&m) && (1..=31).contains(&d) && y > 1900)
-        .then(|| format!("{d}-{}-{y}", MONTHS[m - 1]))
-}
-
 /// Turns what the user typed into an IMAP SEARCH expression.
 ///
 /// Plain words match From, To or Subject; `from:`, `to:`, `subject:` and `body:`
@@ -353,11 +157,6 @@ pub fn search_criteria(query: &str) -> String {
     } else {
         format!("CHARSET UTF-8 {joined}")
     }
-}
-
-fn any_header(word: &str) -> String {
-    let q = quote(word);
-    format!("OR OR FROM {q} TO {q} SUBJECT {q}")
 }
 
 pub async fn fetch_mail(s: &mut Session, folder: &str, uid: u32, mark_read: bool) -> Result<Mail> {
@@ -442,6 +241,207 @@ pub async fn fetch_mail(s: &mut Session, folder: &str, uid: u32, mark_read: bool
             .await?;
     }
     Ok(mail)
+}
+
+fn fmt_date(d: Option<&DateTime>) -> String {
+    d.map(|d| {
+        format!(
+            "{:04}-{:02}-{:02} {:02}:{:02}",
+            d.year, d.month, d.day, d.hour, d.minute
+        )
+    })
+    .unwrap_or_default()
+}
+
+/// "Name <addr>" for every address, joined by commas.
+fn fmt_addrs(a: Option<&Address>) -> String {
+    let Some(a) = a else { return String::new() };
+    a.iter()
+        .map(|x| match (x.name(), x.address()) {
+            (Some(n), Some(addr)) => format!("{n} <{addr}>"),
+            (None, Some(addr)) => addr.to_string(),
+            (Some(n), None) => n.to_string(),
+            _ => String::new(),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn addr_list(a: Option<&Address>) -> Vec<Addr> {
+    a.map(|a| {
+        a.iter()
+            .filter_map(|x| {
+                Some(Addr {
+                    name: x.name().map(str::to_owned).filter(|n| !n.is_empty()),
+                    email: x.address()?.to_owned(),
+                })
+            })
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+/// Display name (or bare address) of the first entry, for compact list rows.
+fn first_name(a: Option<&Address>) -> String {
+    a.and_then(|a| a.first())
+        .and_then(|a| a.name().or_else(|| a.address()))
+        .unwrap_or_default()
+        .to_owned()
+}
+
+async fn index_folder(s: &mut Session, folder: &str) -> Result<FolderIndex> {
+    let mb = s.select(folder).await?;
+    let mut uids = Vec::new();
+    if mb.exists > 0 {
+        let fetches: Vec<_> = s
+            .fetch("1:*", "(UID INTERNALDATE)")
+            .await?
+            .try_collect()
+            .await?;
+        let mut entries: Vec<(i64, u32)> = fetches
+            .iter()
+            .filter_map(|f| Some((f.internal_date().map_or(0, |d| d.timestamp()), f.uid?)))
+            .collect();
+        entries.sort_unstable_by_key(|&e| std::cmp::Reverse(e));
+        uids = entries.into_iter().map(|(_, uid)| uid).collect();
+    }
+    Ok(FolderIndex {
+        folder: folder.to_owned(),
+        uids,
+    })
+}
+
+async fn index_page(
+    s: &mut Session,
+    index: Option<&FolderIndex>,
+    folder: &str,
+    page: u32,
+) -> Result<HeaderPage> {
+    let Some(index) = index else {
+        return Ok(HeaderPage {
+            headers: vec![],
+            has_more: false,
+        });
+    };
+
+    let start = (page as usize).saturating_mul(HEADER_PAGE);
+    let end = start.saturating_add(HEADER_PAGE).min(index.uids.len());
+    let Some(uids) = index.uids.get(start..end).filter(|u| !u.is_empty()) else {
+        return Ok(HeaderPage {
+            headers: vec![],
+            has_more: false,
+        });
+    };
+    let has_more = end < index.uids.len();
+
+    // Another command may have selected a different mailbox since indexing.
+    s.select(folder).await?;
+    let set = uids
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    let fetches: Vec<_> = s
+        .uid_fetch(set, "(UID FLAGS INTERNALDATE BODY.PEEK[HEADER])")
+        .await?
+        .try_collect()
+        .await?;
+
+    let parser = MessageParser::default();
+    let mut headers = Vec::with_capacity(fetches.len());
+    for f in &fetches {
+        let (Some(uid), Some(raw)) = (f.uid, f.header()) else {
+            continue;
+        };
+        let Some(msg) = parser.parse(raw) else {
+            continue;
+        };
+        // A missing or unparsable Date header falls back to the server's receive time.
+        let timestamp = msg
+            .date()
+            .map(DateTime::to_timestamp)
+            .or_else(|| f.internal_date().map(|d| d.timestamp()))
+            .unwrap_or(0);
+        headers.push(Header {
+            uid,
+            seen: f.flags().any(|fl| matches!(fl, Flag::Seen)),
+            flagged: f.flags().any(|fl| matches!(fl, Flag::Flagged)),
+            from: first_name(msg.from()),
+            to: first_name(msg.to()),
+            subject: msg.subject().unwrap_or("(no subject)").to_owned(),
+            date: fmt_date(msg.date()),
+            timestamp,
+        });
+    }
+    // The server answers in UID order; restore the date order of the index.
+    let position: HashMap<u32, usize> = uids.iter().enumerate().map(|(i, &u)| (u, i)).collect();
+    headers.sort_by_key(|h| position.get(&h.uid).copied().unwrap_or(usize::MAX));
+    Ok(HeaderPage { headers, has_more })
+}
+
+fn uid_set(uids: &[u32]) -> String {
+    uids.iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// Flags messages in the selected folder as deleted and expunges them.
+async fn remove_selected(s: &mut Session, set: &str, uid_plus: bool) -> Result<()> {
+    let _: Vec<_> = s
+        .uid_store(set, "+FLAGS (\\Deleted)")
+        .await?
+        .try_collect()
+        .await?;
+    if uid_plus {
+        let _: Vec<_> = s.uid_expunge(set).await?.try_collect().await?;
+    } else {
+        let _: Vec<_> = s.expunge().await?.try_collect().await?;
+    }
+    Ok(())
+}
+
+/// Splits on whitespace, keeping `"quoted phrases"` (and `key:"a phrase"`) together.
+fn tokens(query: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let (mut cur, mut quoted) = (String::new(), false);
+    for c in query.chars() {
+        match c {
+            '"' => quoted = !quoted,
+            c if c.is_whitespace() && !quoted => {
+                if !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+            }
+            c => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+fn quote(s: &str) -> String {
+    let clean: String = s.chars().filter(|c| !c.is_control()).collect();
+    format!("\"{}\"", clean.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// `2026-01-31` -> `31-Jan-2026`.
+fn imap_date(s: &str) -> Option<String> {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let mut p = s.split('-');
+    let (y, m, d) = (p.next()?, p.next()?, p.next()?);
+    let (y, m, d): (u32, usize, u32) = (y.parse().ok()?, m.parse().ok()?, d.parse().ok()?);
+    (p.next().is_none() && (1..=12).contains(&m) && (1..=31).contains(&d) && y > 1900)
+        .then(|| format!("{d}-{}-{y}", MONTHS[m - 1]))
+}
+
+fn any_header(word: &str) -> String {
+    let q = quote(word);
+    format!("OR OR FROM {q} TO {q} SUBJECT {q}")
 }
 
 #[cfg(test)]

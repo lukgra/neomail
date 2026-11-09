@@ -18,31 +18,6 @@ pub fn luminance(r: u8, g: u8, b: u8) -> f32 {
     0.2126 * r as f32 + 0.7152 * g as f32 + 0.0722 * b as f32
 }
 
-fn readable(r: u8, g: u8, b: u8, light_bg: bool) -> bool {
-    let l = luminance(r, g, b);
-    if light_bg { l < 165.0 } else { l > 90.0 }
-}
-
-fn style_for(tags: &[RichAnnotation], theme: &Theme) -> Style {
-    let mut st = Style::default();
-    for a in tags {
-        st = match a {
-            RichAnnotation::Strong => st.add_modifier(Modifier::BOLD),
-            RichAnnotation::Emphasis => st.add_modifier(Modifier::ITALIC),
-            RichAnnotation::Strikeout => st.add_modifier(Modifier::CROSSED_OUT),
-            RichAnnotation::Code | RichAnnotation::Preformat(_) => st.patch(theme.code()),
-            RichAnnotation::Link(_) => st.patch(theme.accent()).add_modifier(Modifier::UNDERLINED),
-            RichAnnotation::Image(_) => st.patch(theme.image()).add_modifier(Modifier::ITALIC),
-            // Honour inline text colours, but not ones that vanish against the background.
-            RichAnnotation::Colour(c) if readable(c.r, c.g, c.b, theme.is_light()) => {
-                st.fg(theme.adapt(Color::Rgb(c.r, c.g, c.b)))
-            }
-            _ => st,
-        };
-    }
-    st
-}
-
 pub fn render(mail: &Mail, width: usize, theme: &Theme) -> Rendered {
     let width = width.max(20);
     let mut links: Vec<String> = Vec::new();
@@ -97,6 +72,31 @@ pub fn render(mail: &Mail, width: usize, theme: &Theme) -> Rendered {
         }
     }
     Rendered { lines, links }
+}
+
+fn readable(r: u8, g: u8, b: u8, light_bg: bool) -> bool {
+    let l = luminance(r, g, b);
+    if light_bg { l < 165.0 } else { l > 90.0 }
+}
+
+fn style_for(tags: &[RichAnnotation], theme: &Theme) -> Style {
+    let mut st = Style::default();
+    for a in tags {
+        st = match a {
+            RichAnnotation::Strong => st.add_modifier(Modifier::BOLD),
+            RichAnnotation::Emphasis => st.add_modifier(Modifier::ITALIC),
+            RichAnnotation::Strikeout => st.add_modifier(Modifier::CROSSED_OUT),
+            RichAnnotation::Code | RichAnnotation::Preformat(_) => st.patch(theme.code()),
+            RichAnnotation::Link(_) => st.patch(theme.accent()).add_modifier(Modifier::UNDERLINED),
+            RichAnnotation::Image(_) => st.patch(theme.image()).add_modifier(Modifier::ITALIC),
+            // Honour inline text colours, but not ones that vanish against the background.
+            RichAnnotation::Colour(c) if readable(c.r, c.g, c.b, theme.is_light()) => {
+                st.fg(theme.adapt(Color::Rgb(c.r, c.g, c.b)))
+            }
+            _ => st,
+        };
+    }
+    st
 }
 
 #[cfg(test)]
