@@ -6,34 +6,34 @@ use crate::mail::Addr;
 /// Splits `Name <a@b>, c@d` style input into addresses.
 pub fn parse_addresses(input: &str) -> Result<Vec<Addr>, String> {
     let mut parts = Vec::new();
-    let (mut cur, mut quoted, mut angle, mut escaped) = (String::new(), false, false, false);
-    for ch in input.chars() {
-        match ch {
+    let (mut current, mut quoted, mut angle, mut escaped) = (String::new(), false, false, false);
+    for character in input.chars() {
+        match character {
             _ if escaped => {
                 escaped = false;
-                cur.push(ch);
+                current.push(character);
             }
             '\\' if quoted => {
                 escaped = true;
-                cur.push(ch);
+                current.push(character);
             }
             '"' => {
                 quoted = !quoted;
-                cur.push(ch);
+                current.push(character);
             }
             '<' if !quoted => {
                 angle = true;
-                cur.push(ch);
+                current.push(character);
             }
             '>' if !quoted => {
                 angle = false;
-                cur.push(ch);
+                current.push(character);
             }
-            ',' | ';' if !quoted && !angle => parts.push(std::mem::take(&mut cur)),
-            _ => cur.push(ch),
+            ',' | ';' if !quoted && !angle => parts.push(std::mem::take(&mut current)),
+            _ => current.push(character),
         }
     }
-    parts.push(cur);
+    parts.push(current);
 
     parts
         .iter()
@@ -78,9 +78,9 @@ fn parse_one(part: &str) -> Result<Addr, String> {
         _ => return Err(bad()),
     };
     let valid = email.is_ascii()
-        && !email
-            .chars()
-            .any(|ch| ch.is_control() || ch.is_whitespace() || "<>,;\"()\\".contains(ch))
+        && !email.chars().any(|character| {
+            character.is_control() || character.is_whitespace() || "<>,;\"()\\".contains(character)
+        })
         && email.matches('@').count() == 1
         && email.split('@').all(|piece| !piece.is_empty())
         && email
@@ -105,6 +105,9 @@ fn unquote(text: &str) -> Option<String> {
             || text.to_owned(),
             |rest| rest.replace("\\\"", "\"").replace("\\\\", "\\"),
         );
-    let inner: String = inner.chars().filter(|ch| !ch.is_control()).collect();
+    let inner: String = inner
+        .chars()
+        .filter(|character| !character.is_control())
+        .collect();
     (!inner.is_empty()).then_some(inner)
 }

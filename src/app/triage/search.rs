@@ -57,6 +57,4 @@ impl App {
         self.messages.search_input = None;
         self.mode = Mode::List;
     }
-
-    // ---- new mail ----
 }

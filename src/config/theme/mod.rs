@@ -19,19 +19,14 @@ use presets::preset;
 #[derive(Debug, Default, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ThemeConfig {
-    /// Preset name, see `PRESETS`. Defaults to `default` (plain terminal colours).
     #[serde(default)]
     pub name: Option<String>,
-    /// Background of the whole UI; `none` keeps the terminal's own (e.g. transparent).
     #[serde(default)]
     pub bg: Option<String>,
-    /// Normal text.
     #[serde(default)]
     pub text: Option<String>,
-    /// Hints, quotes and link numbers.
     #[serde(default)]
     pub text_dim: Option<String>,
-    /// Unread counts and links.
     #[serde(default)]
     pub accent: Option<String>,
     #[serde(default)]
@@ -42,24 +37,20 @@ pub struct ThemeConfig {
     pub selection_bg: Option<String>,
     #[serde(default)]
     pub selection_fg: Option<String>,
-    /// Code and preformatted text.
     #[serde(default)]
     pub code: Option<String>,
-    /// Image placeholders in message bodies.
     #[serde(default)]
     pub image: Option<String>,
 }
 
 #[derive(Debug, Clone)]
 pub struct Theme {
-    /// `None` leaves the terminal background untouched.
     pub bg: Option<Color>,
     pub text: Color,
     pub text_dim: Color,
     pub accent: Color,
     pub border: Color,
     pub border_focused: Color,
-    /// `None` falls back to reverse video.
     pub selection_bg: Option<Color>,
     pub selection_fg: Option<Color>,
     pub code: Color,
@@ -68,8 +59,8 @@ pub struct Theme {
 }
 
 impl Theme {
-    pub fn from_config(cfg: &ThemeConfig) -> Result<Self> {
-        let mut theme = preset(cfg.name.as_deref().unwrap_or("default"))
+    pub fn from_config(config: &ThemeConfig) -> Result<Self> {
+        let mut theme = preset(config.name.as_deref().unwrap_or("default"))
             .context("invalid [theme] in config")?;
 
         let set = |field: &str, value: &Option<String>, slot: &mut Color| -> Result<()> {
@@ -78,24 +69,24 @@ impl Theme {
             }
             Ok(())
         };
-        set("text", &cfg.text, &mut theme.text)?;
-        set("text_dim", &cfg.text_dim, &mut theme.text_dim)?;
-        set("accent", &cfg.accent, &mut theme.accent)?;
-        set("border", &cfg.border, &mut theme.border)?;
+        set("text", &config.text, &mut theme.text)?;
+        set("text_dim", &config.text_dim, &mut theme.text_dim)?;
+        set("accent", &config.accent, &mut theme.accent)?;
+        set("border", &config.border, &mut theme.border)?;
         set(
             "border_focused",
-            &cfg.border_focused,
+            &config.border_focused,
             &mut theme.border_focused,
         )?;
-        set("code", &cfg.code, &mut theme.code)?;
-        set("image", &cfg.image, &mut theme.image)?;
-        if let Some(value) = &cfg.bg {
+        set("code", &config.code, &mut theme.code)?;
+        set("image", &config.image, &mut theme.image)?;
+        if let Some(value) = &config.bg {
             theme.bg = parse_optional("bg", value)?;
         }
-        if let Some(value) = &cfg.selection_bg {
+        if let Some(value) = &config.selection_bg {
             theme.selection_bg = parse_optional("selection_bg", value)?;
         }
-        if let Some(value) = &cfg.selection_fg {
+        if let Some(value) = &config.selection_fg {
             theme.selection_fg = parse_optional("selection_fg", value)?;
         }
 
@@ -189,23 +180,23 @@ mod tests {
     #[test]
     fn all_presets_resolve() {
         for name in preset_names() {
-            let cfg = ThemeConfig {
+            let config = ThemeConfig {
                 name: Some(name.into()),
                 ..Default::default()
             };
-            Theme::from_config(&cfg).unwrap();
+            Theme::from_config(&config).unwrap();
         }
     }
 
     #[test]
     fn overrides_apply_and_bad_values_fail() {
-        let cfg = ThemeConfig {
+        let config = ThemeConfig {
             name: Some("Catppuccin".into()),
             accent: Some("#ff0000".into()),
             bg: Some("none".into()),
             ..Default::default()
         };
-        let theme = Theme::from_config(&cfg).unwrap();
+        let theme = Theme::from_config(&config).unwrap();
         assert_eq!(theme.accent, Color::Rgb(255, 0, 0));
         assert_eq!(theme.bg, None);
 
@@ -230,10 +221,10 @@ mod tests {
 
     #[test]
     fn latte_is_light() {
-        let cfg = ThemeConfig {
+        let config = ThemeConfig {
             name: Some("catppuccin-latte".into()),
             ..Default::default()
         };
-        assert!(Theme::from_config(&cfg).unwrap().is_light());
+        assert!(Theme::from_config(&config).unwrap().is_light());
     }
 }

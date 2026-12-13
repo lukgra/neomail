@@ -10,15 +10,15 @@ const MAX_FILE: u64 = 100 * 1024 * 1024;
 /// Splits the Attach field into paths: comma separated, `"quoted"` paths may contain commas.
 pub(super) fn parse_paths(text: &str) -> Vec<PathBuf> {
     let mut out = Vec::new();
-    let (mut cur, mut quoted) = (String::new(), false);
-    for ch in text.chars() {
-        match ch {
+    let (mut current, mut quoted) = (String::new(), false);
+    for character in text.chars() {
+        match character {
             '"' => quoted = !quoted,
-            ',' if !quoted => out.push(std::mem::take(&mut cur)),
-            ch => cur.push(ch),
+            ',' if !quoted => out.push(std::mem::take(&mut current)),
+            character => current.push(character),
         }
     }
-    out.push(cur);
+    out.push(current);
     out.iter()
         .map(|path| path.trim())
         .filter(|path| !path.is_empty())
@@ -74,8 +74,8 @@ pub fn human_size(bytes: usize) -> String {
 pub fn split_last_path(text: &str) -> (&str, &str) {
     let mut quoted = false;
     let mut cut = 0;
-    for (index, ch) in text.char_indices() {
-        match ch {
+    for (index, character) in text.char_indices() {
+        match character {
             '"' => quoted = !quoted,
             ',' if !quoted => cut = index + 1,
             _ => {}
@@ -131,12 +131,13 @@ pub fn complete_path(token: &str) -> (String, Vec<String>) {
 
 fn expand_home(path: &str) -> PathBuf {
     let home = || directories::BaseDirs::new().map(|dirs| dirs.home_dir().to_path_buf());
-    let is_sep = |ch: char| ch == '/' || (cfg!(windows) && ch == '\\');
+    let is_sep = |character: char| character == '/' || (cfg!(windows) && character == '\\');
     match path.strip_prefix('~') {
         Some("") => home().unwrap_or_else(|| PathBuf::from(path)),
-        Some(rest) if rest.starts_with(is_sep) => home()
-            .map(|home_dir| home_dir.join(rest.trim_start_matches(is_sep)))
-            .unwrap_or_else(|| PathBuf::from(path)),
+        Some(rest) if rest.starts_with(is_sep) => home().map_or_else(
+            || PathBuf::from(path),
+            |home_dir| home_dir.join(rest.trim_start_matches(is_sep)),
+        ),
         _ => PathBuf::from(path),
     }
 }

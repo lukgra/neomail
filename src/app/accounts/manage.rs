@@ -53,11 +53,11 @@ impl App {
         self.finish_wizard(outcome);
     }
 
-    pub(in crate::app) fn on_wizard_msg(&mut self, msg: MsgHandle) {
+    pub(in crate::app) fn on_wizard_msg(&mut self, message: MsgHandle) {
         let Some(wizard) = &mut self.accounts.wizard else {
             return;
         };
-        let outcome = wizard.on_msg(msg);
+        let outcome = wizard.on_msg(message);
         self.finish_wizard(outcome);
     }
 
@@ -90,8 +90,8 @@ impl App {
                     }
                     _ => {
                         self.accounts.list.push(account);
-                        let idx = self.accounts.list.len() - 1;
-                        self.switch_account(idx);
+                        let index = self.accounts.list.len() - 1;
+                        self.switch_account(index);
                         self.status = format!("added '{name}'");
                     }
                 }

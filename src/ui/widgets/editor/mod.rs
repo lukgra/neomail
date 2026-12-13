@@ -18,16 +18,12 @@ const UNDO_LIMIT: usize = 200;
 pub struct Editor {
     lines: Vec<String>,
     row: usize,
-    /// Cursor column as a character index into the current line.
     col: usize,
     multiline: bool,
-    /// Visual column the cursor tries to keep while moving up and down.
     want_x: Option<usize>,
-    /// First visible visual line (multiline) or character (single line).
     scroll: usize,
     width: usize,
     undo: Vec<Snapshot>,
-    /// Whether the previous edit was typing, so a run of letters is one undo step.
     typing: bool,
 }
 
@@ -94,8 +90,6 @@ impl Editor {
     fn line_len(&self) -> usize {
         self.lines[self.row].chars().count()
     }
-
-    // ---- layout ----
 
     pub fn input(&mut self, key: KeyEvent) {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);

@@ -38,7 +38,7 @@ impl App {
             folder_entry.unseen = Some(unseen);
         }
         let Some(prev) = self.messages.poll_baseline.replace((exists, uid_next)) else {
-            return; // the first answer is only the baseline
+            return;
         };
         if prev == (exists, uid_next) {
             return;

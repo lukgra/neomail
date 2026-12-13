@@ -29,22 +29,22 @@ impl Editor {
     }
 
     /// Index of the visual line holding the cursor and the cursor's x within it.
-    pub(super) fn cursor_visual(&self, vis: &[(usize, usize, usize)]) -> (usize, usize) {
-        let idx = vis
+    pub(super) fn cursor_visual(&self, visual_rows: &[(usize, usize, usize)]) -> (usize, usize) {
+        let index = visual_rows
             .iter()
             .rposition(|&(line_row, segment_start, _)| {
                 line_row == self.row && segment_start <= self.col
             })
             .unwrap_or(0);
-        let start = vis[idx].1;
+        let start = visual_rows[index].1;
         let chars = self.line_chars();
-        (idx, text_width(&chars[start..self.col.min(chars.len())]))
+        (index, text_width(&chars[start..self.col.min(chars.len())]))
     }
 
     /// Rightmost cursor column on a visual line: before the break, except on a line's last row.
-    pub(super) fn max_col(vis: &[(usize, usize, usize)], idx: usize) -> usize {
-        let (row, start, end) = vis[idx];
-        let last = vis.get(idx + 1).is_none_or(|next| next.0 != row);
+    pub(super) fn max_col(visual_rows: &[(usize, usize, usize)], index: usize) -> usize {
+        let (row, start, end) = visual_rows[index];
+        let last = visual_rows.get(index + 1).is_none_or(|next| next.0 != row);
         if last {
             end
         } else {
@@ -54,13 +54,13 @@ impl Editor {
 
     pub(super) fn col_for_x(
         &self,
-        vis: &[(usize, usize, usize)],
-        idx: usize,
+        visual_rows: &[(usize, usize, usize)],
+        index: usize,
         target_x: usize,
     ) -> usize {
-        let (row, start, _) = vis[idx];
+        let (row, start, _) = visual_rows[index];
         let chars: Vec<char> = self.lines[row].chars().collect();
-        let max = Self::max_col(vis, idx);
+        let max = Self::max_col(visual_rows, index);
         let mut col = start;
         let mut used_width = 0;
         while col < max {
@@ -81,15 +81,15 @@ impl Editor {
             return self.view_single(width);
         }
         self.width = width;
-        let vis = self.visual();
-        let (idx, cursor_x) = self.cursor_visual(&vis);
-        if idx < self.scroll {
-            self.scroll = idx;
-        } else if idx >= self.scroll + height {
-            self.scroll = idx + 1 - height;
+        let visual_rows = self.visual();
+        let (index, cursor_x) = self.cursor_visual(&visual_rows);
+        if index < self.scroll {
+            self.scroll = index;
+        } else if index >= self.scroll + height {
+            self.scroll = index + 1 - height;
         }
-        self.scroll = self.scroll.min(vis.len().saturating_sub(1));
-        let lines = vis
+        self.scroll = self.scroll.min(visual_rows.len().saturating_sub(1));
+        let lines = visual_rows
             .iter()
             .skip(self.scroll)
             .take(height)
@@ -103,7 +103,7 @@ impl Editor {
             .collect();
         View {
             lines,
-            cursor: (cursor_x.min(width - 1) as u16, (idx - self.scroll) as u16),
+            cursor: (cursor_x.min(width - 1) as u16, (index - self.scroll) as u16),
         }
     }
 
@@ -131,8 +131,6 @@ impl Editor {
             cursor: (cursor_x.min(width - 1) as u16, 0),
         }
     }
-
-    // ---- editing ----
 }
 
 pub(super) fn char_width(character: char) -> usize {

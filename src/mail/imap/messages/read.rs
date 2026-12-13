@@ -25,35 +25,35 @@ pub async fn fetch_mail(
         .first()
         .and_then(|fetch| fetch.body())
         .ok_or(MailError::EmptyResponse)?;
-    let msg = MessageParser::default()
+    let message = MessageParser::default()
         .parse(raw)
         .ok_or(MailError::Parse)?;
 
-    // Only use a real HTML part; otherwise fall back to plain text.
-    let html = (msg.html_body_count() > 0
-        && msg.html_part(0).is_some_and(|part| part.is_text_html()))
-    .then(|| msg.body_html(0).map(|html| html.into_owned()))
+    let html = (message.html_body_count() > 0
+        && message
+            .html_part(0)
+            .is_some_and(mail_parser::MessagePart::is_text_html))
+    .then(|| message.body_html(0).map(std::borrow::Cow::into_owned))
     .flatten();
-    let text = (msg.text_body_count() > 0)
-        .then(|| msg.body_text(0).map(|text| text.into_owned()))
+    let text = (message.text_body_count() > 0)
+        .then(|| message.body_text(0).map(std::borrow::Cow::into_owned))
         .flatten();
 
-    let attachments = msg
+    let attachments = message
         .attachments()
         .enumerate()
         .map(|(index, part)| {
-            let mime = part
-                .content_type()
-                .map(|ct| match ct.subtype() {
-                    Some(sub) => format!("{}/{}", ct.ctype(), sub),
-                    None => ct.ctype().to_string(),
-                })
-                .unwrap_or_else(|| "application/octet-stream".into());
+            let mime = part.content_type().map_or_else(
+                || "application/octet-stream".into(),
+                |content_type| match content_type.subtype() {
+                    Some(sub) => format!("{}/{}", content_type.ctype(), sub),
+                    None => content_type.ctype().to_string(),
+                },
+            );
             Attachment {
                 name: part
                     .attachment_name()
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| format!("attachment-{}", index + 1)),
+                    .map_or_else(|| format!("attachment-{}", index + 1), str::to_owned),
                 mime,
                 cid: part
                     .content_id()
@@ -66,28 +66,27 @@ pub async fn fetch_mail(
     let mail = Mail {
         folder: folder.to_owned(),
         uid,
-        from: fmt_addrs(msg.from()),
-        to: fmt_addrs(msg.to()),
-        subject: msg.subject().unwrap_or("(no subject)").to_owned(),
-        date: fmt_date(msg.date()),
+        from: fmt_addrs(message.from()),
+        to: fmt_addrs(message.to()),
+        subject: message.subject().unwrap_or("(no subject)").to_owned(),
+        date: fmt_date(message.date()),
         html,
         text,
         attachments,
         reply: ReplyInfo {
-            message_id: msg.message_id().map(str::to_owned),
-            references: msg
+            message_id: message.message_id().map(str::to_owned),
+            references: message
                 .references()
                 .as_text_list()
                 .map(|list| list.into_iter().map(str::to_owned).collect())
                 .unwrap_or_default(),
-            from: addr_list(msg.from()),
-            reply_to: addr_list(msg.reply_to()),
-            to: addr_list(msg.to()),
-            cc: addr_list(msg.cc()),
+            from: addr_list(message.from()),
+            reply_to: addr_list(message.reply_to()),
+            to: addr_list(message.to()),
+            cc: addr_list(message.cc()),
         },
     };
 
-    // Mark as read now that the user actually opened it.
     if mark_read {
         let _: Vec<_> = session
             .uid_store(uid.to_string(), "+FLAGS (\\Seen)")

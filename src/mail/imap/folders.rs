@@ -94,21 +94,18 @@ fn decode_utf7(text: &str) -> String {
             continue;
         }
         let b64 = chunk.replace(',', "/");
-        match base64::engine::general_purpose::STANDARD_NO_PAD.decode(b64) {
-            Ok(bytes) => {
-                let units: Vec<u16> = bytes
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .map(|pair| u16::from_be_bytes(*pair))
-                    .collect();
-                out.push_str(&String::from_utf16_lossy(&units));
-            }
-            Err(_) => {
-                out.push('&');
-                out.push_str(chunk);
-                out.push('-');
-            }
+        if let Ok(bytes) = base64::engine::general_purpose::STANDARD_NO_PAD.decode(b64) {
+            let units: Vec<u16> = bytes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| u16::from_be_bytes(*pair))
+                .collect();
+            out.push_str(&String::from_utf16_lossy(&units));
+        } else {
+            out.push('&');
+            out.push_str(chunk);
+            out.push('-');
         }
     }
     out.push_str(rest);

@@ -11,7 +11,6 @@ use crate::config;
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Accounts {
-    /// Name of the account opened on start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default: Option<String>,
     #[serde(default, rename = "account")]
@@ -49,12 +48,12 @@ impl Accounts {
     }
 
     pub fn remove(&mut self, name: &str) -> Result<Account> {
-        let idx = self
+        let index = self
             .accounts
             .iter()
             .position(|account| account.name == name)
             .with_context(|| format!("no account named '{name}'"))?;
-        let removed = self.accounts.remove(idx);
+        let removed = self.accounts.remove(index);
         if self.default.as_deref() == Some(name) {
             self.default = self.accounts.first().map(|account| account.name.clone());
         }
@@ -79,9 +78,9 @@ impl Accounts {
             std::fs::create_dir_all(dir)?;
         }
         // Write to a temp file and rename so a crash can't leave a half-written file.
-        let tmp = path.with_extension("toml.tmp");
-        std::fs::write(&tmp, toml::to_string_pretty(self)?)?;
-        std::fs::rename(&tmp, &path)?;
+        let temp_path = path.with_extension("toml.temp_path");
+        std::fs::write(&temp_path, toml::to_string_pretty(self)?)?;
+        std::fs::rename(&temp_path, &path)?;
         Ok(())
     }
 }

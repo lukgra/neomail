@@ -16,11 +16,8 @@ use crate::ui::widgets::editor::Editor;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Stage {
     Editing,
-    /// Fetching the server certificate.
     Probing,
-    /// Waiting for the user to approve this fingerprint.
     ConfirmCert(String),
-    /// Testing the logins; the text says which one.
     Checking(String),
 }
 
@@ -31,7 +28,6 @@ pub enum Outcome {
 }
 
 pub struct Wizard {
-    /// Index of the account being edited; `None` when adding.
     pub editing: Option<usize>,
     existing: Option<Account>,
     taken: Vec<String>,
@@ -43,12 +39,10 @@ pub struct Wizard {
     pub focus: usize,
     pub stage: Stage,
     pub error: Option<String>,
-    /// Set once the SMTP fields were changed by hand, so they stop following the IMAP ones.
     smtp_touched: bool,
     pinned: Option<String>,
     draft: Option<Account>,
     password: Option<SecretString>,
-    /// Whether a password was typed (otherwise the stored one is reused and kept).
     password_typed: bool,
     job: u64,
     tx: mpsc::UnboundedSender<Msg>,
@@ -109,7 +103,7 @@ impl Wizard {
         wizard.smtp_security = smtp.security;
         wizard.save_to_sent = smtp.save_to_sent;
         wizard.smtp_touched = true;
-        wizard.pinned = account.pinned_cert_sha256.clone();
+        wizard.pinned.clone_from(&account.pinned_cert_sha256);
         wizard.existing = Some(account);
         wizard.focus = 0;
         wizard
@@ -228,14 +222,14 @@ impl Wizard {
         match self.row() {
             Row::Preset => {
                 let all = Preset::ALL;
-                let at = all
+                let position = all
                     .iter()
                     .position(|&preset| preset == self.preset)
                     .unwrap_or(0);
                 let next = if forward {
-                    (at + 1) % all.len()
+                    (position + 1) % all.len()
                 } else {
-                    (at + all.len() - 1) % all.len()
+                    (position + all.len() - 1) % all.len()
                 };
                 self.preset = all[next];
                 self.apply_preset();
@@ -379,7 +373,7 @@ impl Wizard {
             return;
         };
         if self.pinned.is_some() {
-            account.pinned_cert_sha256 = self.pinned.clone();
+            account.pinned_cert_sha256.clone_from(&self.pinned);
         }
         self.draft = Some(account.clone());
         self.stage = Stage::Checking("Testing IMAP login...".into());
@@ -387,14 +381,13 @@ impl Wizard {
         let typed = self.password.take();
         tokio::spawn(async move {
             let result = async {
-                let password = match typed {
-                    Some(typed_password) => typed_password,
-                    None => {
-                        let name = account.name.clone();
-                        tokio::task::spawn_blocking(move || auth::get_password(&name))
-                            .await?
-                            .map_err(|error| anyhow::anyhow!(auth::explain(&error)))?
-                    }
+                let password = if let Some(typed_password) = typed {
+                    typed_password
+                } else {
+                    let name = account.name.clone();
+                    tokio::task::spawn_blocking(move || auth::get_password(&name))
+                        .await?
+                        .map_err(|error| anyhow::anyhow!(auth::explain(&error)))?
                 };
                 setup::check_imap(&account, &password).await?;
                 let _ = tx.send(Msg::Progress(job, "Testing SMTP login...".into()));
@@ -416,8 +409,8 @@ impl Wizard {
         }
     }
 
-    pub fn on_msg(&mut self, msg: MsgHandle) -> Outcome {
-        match msg.0 {
+    pub fn on_msg(&mut self, message: MsgHandle) -> Outcome {
+        match message.0 {
             Msg::Cert(job, _) | Msg::Progress(job, _) | Msg::Checked(job, _) if job != self.job => {
             }
             Msg::Cert(_, Ok(hex)) => self.stage = Stage::ConfirmCert(hex),
@@ -479,6 +472,14 @@ mod tests {
         wizard.key(KeyEvent::new(code, KeyModifiers::NONE));
     }
 
+    fn focus_row(wizard: &mut Wizard, row: Row) {
+        wizard.focus = wizard
+            .rows()
+            .iter()
+            .position(|candidate| *candidate == row)
+            .unwrap();
+    }
+
     fn type_text(wizard: &mut Wizard, text: &str) {
         for character in text.chars() {
             press(wizard, KeyCode::Char(character));
@@ -507,15 +508,15 @@ mod tests {
         let mut wizard = Wizard::add(vec![]);
         wizard.preset = Preset::Generic;
         wizard.apply_preset();
-        wizard.focus = 4; // IMAP host
+        focus_row(&mut wizard, Row::Host);
         wizard.text[HOST].set_text("");
         type_text(&mut wizard, "imap.example.org");
         assert_eq!(wizard.text[SMTP_HOST].text(), "smtp.example.org");
 
-        wizard.focus = 9; // SMTP host
+        focus_row(&mut wizard, Row::SmtpHost);
         type_text(&mut wizard, "x");
         type_text(&mut wizard, "y");
-        wizard.focus = 4;
+        focus_row(&mut wizard, Row::Host);
         type_text(&mut wizard, "z");
         assert!(wizard.text[SMTP_HOST].text().ends_with("xy"));
     }
@@ -526,7 +527,7 @@ mod tests {
         wizard.preset = Preset::Generic;
         wizard.apply_preset();
         wizard.text[PORT].set_text("993");
-        wizard.focus = 6; // IMAP security
+        focus_row(&mut wizard, Row::Security);
         press(&mut wizard, KeyCode::Right);
         assert_eq!(wizard.security, Security::Starttls);
         assert_eq!(wizard.text[PORT].text(), "143");

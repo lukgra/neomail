@@ -9,8 +9,8 @@ use crate::config::display::ViewOptions;
 use crate::mail::Command;
 
 impl App {
-    pub(super) fn open_folder(&mut self, idx: usize) {
-        let Some(folder) = self.folders.items.get(idx) else {
+    pub(super) fn open_folder(&mut self, index: usize) {
+        let Some(folder) = self.folders.items.get(index) else {
             return;
         };
         self.folders.loaded = Some(folder.name.clone());
@@ -36,12 +36,12 @@ impl App {
     }
 
     /// Switches to another account; the run loop then starts a new worker.
-    pub(super) fn switch_account(&mut self, idx: usize) {
+    pub(super) fn switch_account(&mut self, index: usize) {
         self.mode = Mode::List;
-        if idx >= self.accounts.list.len() || idx == self.accounts.active {
+        if index >= self.accounts.list.len() || index == self.accounts.active {
             return;
         }
-        self.accounts.active = idx;
+        self.accounts.active = index;
         self.reconnect();
     }
 
@@ -134,7 +134,6 @@ impl App {
     }
 
     pub(super) fn close_mail(&mut self) {
-        // Drop the body: nothing is kept in memory.
         self.reader.mail = None;
         self.reader.rendered = None;
         self.mode = Mode::List;
@@ -209,12 +208,12 @@ impl App {
         }
     }
 
-    pub(super) fn save_attachment(&mut self, idx: usize) {
+    pub(super) fn save_attachment(&mut self, index: usize) {
         let Some(attachment) = self
             .reader
             .mail
             .as_ref()
-            .and_then(|mail_item| mail_item.attachments.get(idx))
+            .and_then(|mail_item| mail_item.attachments.get(index))
         else {
             return;
         };

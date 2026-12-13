@@ -22,7 +22,7 @@ pub(super) fn fmt_addrs(address: Option<&Address>) -> String {
     address
         .iter()
         .map(|entry| match (entry.name(), entry.address()) {
-            (Some(name), Some(addr)) => format!("{name} <{addr}>"),
+            (Some(name), Some(address)) => format!("{name} <{address}>"),
             (None, Some(addr)) => addr.to_string(),
             (Some(name), None) => name.to_string(),
             _ => String::new(),

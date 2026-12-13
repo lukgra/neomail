@@ -23,17 +23,13 @@ pub enum Stage {
 }
 
 pub struct Compose {
-    /// To, Cc, Bcc, Subject, Attach.
     pub fields: [Editor; 5],
     pub body: Editor,
-    /// Index into `fields`, or `BODY` for the message.
     pub focus: usize,
     pub stage: Stage,
     pub kind: Kind,
     pub return_to: Mode,
-    /// Lines shown in the send confirmation.
     pub summary: Vec<String>,
-    /// Attachments of the forwarded message.
     pub carried: Vec<Attachment>,
     pub keep_carried: bool,
     in_reply_to: Option<String>,
@@ -358,6 +354,8 @@ fn complete_attach(field: &mut Editor) -> Option<String> {
 mod tests {
     use ratatui::{Terminal, backend::TestBackend, crossterm::event::KeyModifiers};
 
+    use crate::mail::ReplyInfo;
+
     use super::*;
 
     fn app() -> App {
@@ -367,11 +365,11 @@ mod tests {
     fn screen(app: &mut App) -> String {
         let mut term = Terminal::new(TestBackend::new(80, 20)).unwrap();
         term.draw(|frame| crate::ui::draw(app, frame)).unwrap();
-        let buf = term.backend().buffer().clone();
-        (0..buf.area.height)
+        let buffer = term.backend().buffer().clone();
+        (0..buffer.area.height)
             .map(|row| {
-                (0..buf.area.width)
-                    .map(|column| buf[(column, row)].symbol().to_string())
+                (0..buffer.area.width)
+                    .map(|column| buffer[(column, row)].symbol().to_string())
                     .collect::<String>()
             })
             .collect::<Vec<_>>()
@@ -569,7 +567,7 @@ mod tests {
                 cid: None,
                 data: vec![1; 2048],
             }],
-            reply: Default::default(),
+            reply: ReplyInfo::default(),
         };
         let mut app = app();
         app.start_compose(Kind::Forward, Some(&mail));

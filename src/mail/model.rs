@@ -8,7 +8,6 @@ use crate::mail::error::MailError;
 #[derive(Clone)]
 pub enum Command {
     ListFolders,
-    /// `page` 0 is the newest batch; higher pages go further back.
     FetchHeaders {
         folder: String,
         page: u32,
@@ -16,15 +15,12 @@ pub enum Command {
     FetchMail {
         folder: String,
         uid: u32,
-        /// Set `\\Seen` on the server when the message is opened.
         mark_read: bool,
     },
-    /// Messages matching `query` (see `messages::search_criteria`), shown like a folder.
     Search {
         folder: String,
         query: String,
     },
-    /// Cheap check for new mail: message counts only.
     Poll {
         folder: String,
     },
@@ -35,18 +31,15 @@ pub enum Command {
         on: bool,
     },
     Send(Outgoing),
-    /// Moves a message to another folder.
     Move {
         folder: String,
         uids: Vec<u32>,
         dest: String,
     },
-    /// Permanently deletes a message.
     Expunge {
         folder: String,
         uids: Vec<u32>,
     },
-    /// Stores a copy of a message in a folder (used for the Sent folder).
     Append {
         folder: String,
         raw: Vec<u8>,
@@ -62,12 +55,9 @@ pub enum MailFlag {
 /// A finished message ready for submission.
 #[derive(Clone)]
 pub struct Outgoing {
-    /// Envelope sender.
     pub from: String,
-    /// Envelope recipients: To, Cc and Bcc.
     pub recipients: Vec<String>,
     pub raw: Vec<u8>,
-    /// Folder to store a copy in after sending, if the server doesn't do it itself.
     pub save_to: Option<String>,
 }
 
@@ -78,26 +68,21 @@ pub enum Event {
         folder: String,
         page: u32,
         headers: Vec<Header>,
-        /// Whether older messages exist beyond this page.
         has_more: bool,
     },
     Mail(Box<Mail>),
     Error(MailError),
-    /// The message was submitted; `warning` is set if filing the Sent copy failed.
     Sent {
         warning: Option<String>,
     },
     SendFailed(MailError),
-    /// Message counts of a folder, from `Command::Poll`.
     Polled {
         folder: String,
         exists: u32,
         uid_next: u32,
         unseen: u32,
     },
-    /// A command with nothing to report finished.
     Done,
-    /// A move or delete did not go through; the list should be reloaded.
     ActionFailed(MailError),
 }
 
@@ -113,9 +98,7 @@ pub enum Role {
 }
 
 pub struct Folder {
-    /// Raw IMAP name, used for SELECT.
     pub name: String,
-    /// Human label (decoded, without the INBOX. prefix).
     pub label: String,
     pub role: Role,
     pub depth: usize,
@@ -136,7 +119,6 @@ pub struct Header {
     pub to: String,
     pub subject: String,
     pub date: String,
-    /// Seconds since the Unix epoch from the `Date` header; 0 when missing or unparsable.
     pub timestamp: i64,
 }
 
@@ -165,7 +147,11 @@ impl Addr {
     /// `Name <addr>` (name quoted when needed) or the bare address.
     pub fn display(&self) -> String {
         match self.name.as_deref().filter(|name| !name.is_empty()) {
-            Some(name) if name.chars().any(|ch| "()<>[]:;@\\,.\"".contains(ch)) => {
+            Some(name)
+                if name
+                    .chars()
+                    .any(|character| "()<>[]:;@\\,.\"".contains(character)) =>
+            {
                 format!(
                     "\"{}\" <{}>",
                     name.replace('\\', "\\\\").replace('"', "\\\""),
@@ -181,7 +167,6 @@ impl Addr {
 /// Header data needed to reply to or forward a message.
 #[derive(Clone, Default)]
 pub struct ReplyInfo {
-    /// Without angle brackets.
     pub message_id: Option<String>,
     pub references: Vec<String>,
     pub from: Vec<Addr>,
@@ -227,7 +212,7 @@ impl Mail {
 
 #[cfg(test)]
 mod tests {
-    use crate::mail::model::{Attachment, Mail};
+    use crate::mail::model::{Attachment, Mail, ReplyInfo};
 
     #[test]
     fn inlines_cid_images() {
@@ -240,7 +225,7 @@ mod tests {
             date: String::new(),
             html: Some("<img src=\"cid:logo\">".into()),
             text: None,
-            reply: Default::default(),
+            reply: ReplyInfo::default(),
             attachments: vec![Attachment {
                 name: "logo.png".into(),
                 mime: "image/png".into(),

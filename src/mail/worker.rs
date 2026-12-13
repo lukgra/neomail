@@ -33,15 +33,15 @@ pub fn spawn(account: Account) -> Handle {
 async fn run(account: Account, mut rx: mpsc::Receiver<Command>, tx: mpsc::Sender<Event>) {
     let mut session: Option<Session> = None;
     let mut index: Option<FolderIndex> = None;
-    while let Some(cmd) = rx.recv().await {
-        let evt = match cmd {
+    while let Some(command) = rx.recv().await {
+        let event = match command {
             Command::Send(out) => send(&account, &mut session, &mut index, out).await,
-            cmd => {
+            command => {
                 let action = matches!(
-                    cmd,
+                    command,
                     Command::Move { .. } | Command::Expunge { .. } | Command::SetFlag { .. }
                 );
-                execute(&account, &mut session, &mut index, &cmd)
+                execute(&account, &mut session, &mut index, &command)
                     .await
                     .unwrap_or_else(|error| {
                         if action {
@@ -52,8 +52,8 @@ async fn run(account: Account, mut rx: mpsc::Receiver<Command>, tx: mpsc::Sender
                     })
             }
         };
-        if tx.send(evt).await.is_err() {
-            break; // UI is gone
+        if tx.send(event).await.is_err() {
+            break;
         }
     }
     if let Some(mut session) = session {
@@ -88,11 +88,11 @@ async fn send(
     }
     let warning = match out.save_to {
         Some(folder) => {
-            let cmd = Command::Append {
+            let command = Command::Append {
                 folder,
                 raw: out.raw,
             };
-            execute(account, session, index, &cmd)
+            execute(account, session, index, &command)
                 .await
                 .err()
                 .map(|error| format!("sent, but could not save a copy to Sent: {error}"))
@@ -128,22 +128,22 @@ async fn execute(
     account: &Account,
     session: &mut Option<Session>,
     index: &mut Option<FolderIndex>,
-    cmd: &Command,
+    command: &Command,
 ) -> Result<Event> {
     let mut active = match session.take() {
         Some(existing) => existing,
         None => establish(account).await?,
     };
-    match handle(&mut active, index, cmd).await {
-        Ok(evt) => {
+    match handle(&mut active, index, command).await {
+        Ok(event) => {
             *session = Some(active);
-            Ok(evt)
+            Ok(event)
         }
         Err(error) if error.is_connection_lost() => {
             let mut fresh = establish(account).await?;
-            let evt = handle(&mut fresh, index, cmd).await?;
+            let event = handle(&mut fresh, index, command).await?;
             *session = Some(fresh);
-            Ok(evt)
+            Ok(event)
         }
         Err(error) => {
             *session = Some(active);
@@ -162,9 +162,9 @@ fn forget(index: &mut Option<FolderIndex>, folder: &str, uids: &[u32]) {
 async fn handle(
     session: &mut Session,
     index: &mut Option<FolderIndex>,
-    cmd: &Command,
+    command: &Command,
 ) -> Result<Event> {
-    Ok(match cmd {
+    Ok(match command {
         Command::ListFolders => Event::Folders(folders::list_folders(session).await?),
         Command::FetchHeaders { folder, page } => {
             let header_page = messages::fetch_headers(session, index, folder, *page).await?;

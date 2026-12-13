@@ -46,18 +46,14 @@ pub struct App {
 
     pub mode: Mode,
     pub status: String,
-    /// Set when the terminal bell should ring once.
     pub ring: bool,
-    /// Keys typed after the leader, while the menu is open.
     pub which: Option<Vec<Key>>,
     pub compose: Option<Compose>,
-    /// Reply/forward waiting for the selected message to be fetched.
     pending_compose: Option<Kind>,
     pub pending_delete: Option<PendingDelete>,
     pub picker: Picker,
 
     quit: bool,
-    /// Commands waiting to be forwarded to the IMAP worker.
     outbox: Vec<Command>,
     temp_files: TempFiles,
 }
@@ -103,7 +99,7 @@ impl App {
     /// Recomputes the display order, keeping the cursor on message `keep` if it is still shown.
     fn rebuild_view(&mut self, keep: Option<u32>) {
         self.messages.view = self.messages.options.apply(&self.messages.headers);
-        let idx = keep
+        let index = keep
             .and_then(|uid| {
                 self.messages
                     .view
@@ -111,7 +107,7 @@ impl App {
                     .position(|&position| self.messages.headers[position].uid == uid)
             })
             .or((!self.messages.view.is_empty()).then_some(0));
-        self.messages.cursor.select(idx);
+        self.messages.cursor.select(index);
     }
 
     pub fn loaded_folder(&self) -> Option<&Folder> {
@@ -145,7 +141,7 @@ impl App {
                 has_more,
             } => {
                 if self.folders.loaded.as_deref() != Some(folder.as_str()) {
-                    return; // user already moved to another folder
+                    return;
                 }
                 self.on_headers(page, headers, has_more);
             }
@@ -220,7 +216,7 @@ impl App {
             .and_then(|position| self.folders.items.get(position))
             .map(|folder| folder.name.clone());
         self.folders.items = folders;
-        let idx = keep
+        let index = keep
             .and_then(|name| {
                 self.folders
                     .items
@@ -234,9 +230,9 @@ impl App {
                     .position(|folder| folder.role == Role::Inbox)
             })
             .or((!self.folders.items.is_empty()).then_some(0));
-        self.folders.cursor.select(idx);
+        self.folders.cursor.select(index);
         if self.folders.loaded.is_none()
-            && let Some(position) = idx
+            && let Some(position) = index
         {
             self.open_folder(position);
         }
@@ -313,7 +309,6 @@ pub async fn run(
             let _ = out.write_all(b"\x07").and_then(|()| out.flush());
         }
 
-        // Sleep until either the user or the worker has something for us.
         tokio::select! {
             () = async {
                 match &mut ticker {
@@ -321,12 +316,12 @@ pub async fn run(
                     None => std::future::pending::<()>().await,
                 }
             } => app.poll(),
-            msg = async {
+            message = async {
                 match &mut app.accounts.wizard {
                     Some(wizard) => wizard.next_msg().await,
                     None => std::future::pending().await,
                 }
-            } => app.on_wizard_msg(msg),
+            } => app.on_wizard_msg(message),
             Some(event) = mail.events.recv() => {
                 app.on_event(event);
                 while let Ok(event) = mail.events.try_recv() {

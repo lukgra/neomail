@@ -18,7 +18,7 @@ use ratatui_image::picker::Picker;
 use crate::account::store::Accounts;
 use crate::config::Settings;
 
-/// Accounts are managed inside the app; there is nothing to pass on the command line.
+/// Accounts are managed inside the app; TODO: add CLI integration.
 #[derive(Parser)]
 #[command(version, about = "A terminal IMAP email client")]
 struct Cli {}
@@ -46,7 +46,6 @@ async fn run(mut terminal: DefaultTerminal, settings: Settings, mut store: Accou
         store = Accounts::load()?;
     }
 
-    // Query the terminal for graphics support (kitty/sixel/iterm2); fall back to half-blocks.
     let picker = Picker::from_query_stdio().unwrap_or_else(|_| Picker::from_fontsize((8, 16)));
     app::run(terminal, picker, store, settings).await
 }

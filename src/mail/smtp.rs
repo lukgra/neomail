@@ -79,13 +79,13 @@ impl Reply {
 }
 
 struct Conn<S> {
-    io: BufReader<S>,
+    stream: BufReader<S>,
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
     fn new(stream: S) -> Self {
         Self {
-            io: BufReader::new(stream),
+            stream: BufReader::new(stream),
         }
     }
 
@@ -94,7 +94,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
         loop {
             let mut line = String::new();
             let read = self
-                .io
+                .stream
                 .read_line(&mut line)
                 .await
                 .map_err(MailError::Connect)?;
@@ -114,9 +114,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
     }
 
     async fn write(&mut self, bytes: &[u8]) -> Result<()> {
-        let io = self.io.get_mut();
-        io.write_all(bytes).await.map_err(MailError::Connect)?;
-        io.flush().await.map_err(MailError::Connect)
+        let stream = self.stream.get_mut();
+        stream.write_all(bytes).await.map_err(MailError::Connect)?;
+        stream.flush().await.map_err(MailError::Connect)
     }
 
     async fn command(&mut self, line: &str) -> Result<Reply> {
@@ -166,7 +166,7 @@ async fn open(
                 ));
             }
             plain.expect("STARTTLS", &[220]).await?;
-            let tcp = plain.io.into_inner();
+            let tcp = plain.stream.into_inner();
             Conn::new(net::wrap_tls(&smtp.host, config, tcp).await?)
         }
     };
@@ -249,20 +249,21 @@ mod tests {
     }
 
     async fn serve(server: tokio::io::DuplexStream, replies: &[&str]) -> String {
-        let mut io = BufReader::new(server);
+        let mut stream = BufReader::new(server);
         let mut seen = String::new();
         let mut in_data = false;
         let mut replies = replies.iter();
         loop {
             let mut line = String::new();
-            if io.read_line(&mut line).await.unwrap() == 0 {
+            if stream.read_line(&mut line).await.unwrap() == 0 {
                 return seen;
             }
             seen.push_str(&line);
             if in_data {
                 if line == ".\r\n" {
                     in_data = false;
-                    io.get_mut()
+                    stream
+                        .get_mut()
                         .write_all(replies.next().unwrap().as_bytes())
                         .await
                         .unwrap();
@@ -270,7 +271,8 @@ mod tests {
                 continue;
             }
             in_data = line.starts_with("DATA");
-            io.get_mut()
+            stream
+                .get_mut()
                 .write_all(replies.next().unwrap().as_bytes())
                 .await
                 .unwrap();

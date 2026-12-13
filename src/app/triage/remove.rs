@@ -61,7 +61,7 @@ impl App {
         let Some(targets) = self.need_targets() else {
             return;
         };
-        self.expunge(targets.folder, targets.uids);
+        self.expunge(targets.folder, &targets.uids);
     }
 
     pub(in crate::app) fn finish_delete(&mut self, confirmed: bool) {
@@ -82,17 +82,17 @@ impl App {
                 };
                 self.move_messages(targets, dest, "moved to Trash");
             }
-            None => self.expunge(pending.folder, pending.uids),
+            None => self.expunge(pending.folder, &pending.uids),
         }
     }
 
-    pub(super) fn expunge(&mut self, folder: String, uids: Vec<u32>) {
+    pub(super) fn expunge(&mut self, folder: String, uids: &[u32]) {
         self.outbox.push(Command::Expunge {
             folder,
-            uids: uids.clone(),
+            uids: uids.to_vec(),
         });
         self.outbox.push(Command::ListFolders);
-        self.remove_from_list(&uids);
+        self.remove_from_list(uids);
         self.status = "deleted".into();
     }
 
@@ -109,7 +109,7 @@ impl App {
 
     /// Drops messages from the visible list and closes the reader, keeping the cursor in place.
     pub(super) fn remove_from_list(&mut self, uids: &[u32]) {
-        let at = self.messages.cursor.selected();
+        let position = self.messages.cursor.selected();
         let unseen = self
             .messages
             .headers
@@ -128,9 +128,9 @@ impl App {
         self.messages.selected.retain(|uid| !uids.contains(uid));
         self.rebuild_view(None);
         if !self.messages.view.is_empty() {
-            self.messages
-                .cursor
-                .select(Some(at.unwrap_or(0).min(self.messages.view.len() - 1)));
+            self.messages.cursor.select(Some(
+                position.unwrap_or(0).min(self.messages.view.len() - 1),
+            ));
         }
         self.reader.mail = None;
         self.reader.rendered = None;

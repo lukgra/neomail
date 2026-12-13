@@ -39,9 +39,7 @@ pub struct CachedRender {
 pub struct PendingDelete {
     pub folder: String,
     pub uids: Vec<u32>,
-    /// The Trash folder to move to; `None` means delete for good.
     pub dest: Option<String>,
-    /// The subject, or "3 messages".
     pub label: String,
     pub return_to: Mode,
 }
@@ -49,9 +47,7 @@ pub struct PendingDelete {
 /// The configured accounts and which one is open.
 pub struct AccountsState {
     pub list: Vec<Account>,
-    /// Index into `list` of the open account.
     pub active: usize,
-    /// Name of the account opened on start.
     pub default: Option<String>,
     pub wizard: Option<Wizard>,
     pub pending_remove: Option<usize>,
@@ -63,29 +59,21 @@ pub struct AccountsState {
 pub struct FolderPane {
     pub items: Vec<Folder>,
     pub cursor: ListState,
-    /// Raw name of the folder whose headers are shown.
     pub loaded: Option<String>,
 }
 
 /// The message list of the open folder, or of the active search.
 pub struct MessageList {
     pub headers: Vec<Header>,
-    /// Indices into `headers` in display order (sorted and filtered).
     pub view: Vec<usize>,
-    /// Selection within `view`.
     pub cursor: ListState,
-    /// UIDs marked for a bulk action.
     pub selected: HashSet<u32>,
     pub options: ViewOptions,
-    /// The active search, shown in place of the plain folder listing.
     pub search: Option<String>,
     pub search_input: Option<Editor>,
-    /// Whether older messages exist on the server beyond `headers`.
     pub(super) has_more: bool,
     pub(super) loading_more: bool,
-    /// (messages, next UID) of the open folder at the last poll.
     pub(super) poll_baseline: Option<(u32, u32)>,
-    /// Shown after the next list reload instead of the usual count.
     pub(super) notice: Option<String>,
 }
 
@@ -95,7 +83,6 @@ pub struct Reader {
     pub mail: Option<Mail>,
     pub rendered: Option<CachedRender>,
     pub scroll: u16,
-    /// Selection state shared by the links and attachments popups.
     pub popup: ListState,
     pub image: Option<StatefulProtocol>,
     pub image_idx: usize,

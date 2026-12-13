@@ -10,7 +10,7 @@ repository = "https://github.com/lucasgralak/neomail"
 readme = "README.md"
 keywords = ["email", "imap", "tui", "terminal", "mail"]
 categories = ["command-line-utilities", "email"]
-exclude = [".github/", "mise.local.toml", ".env"]
+exclude = [".github/", "mise.local.toml", ".env", "docs/ROADMAP.md"]
 
 [dependencies]
 anyhow = "1.0.104"
@@ -44,6 +44,11 @@ unsafe_code = "forbid"
 
 [lints.clippy]
 all = { level = "warn", priority = -1 }
+format_push_string = "warn"
+redundant_closure_for_method_calls = "warn"
+semicolon_if_nothing_returned = "warn"
+single_match_else = "warn"
+uninlined_format_args = "warn"
 
 [profile.release]
 lto = "thin"

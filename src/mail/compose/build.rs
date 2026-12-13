@@ -9,6 +9,7 @@ use mail_builder::headers::address::{Address, EmailAddress};
 use sha2::{Digest, Sha256};
 
 use super::{Draft, Sender, parse_addresses, recipients};
+use crate::mail::tls::hex_encode;
 use crate::mail::{Addr, Attachment, Outgoing};
 
 /// Column at which outgoing plain text is wrapped.
@@ -26,7 +27,7 @@ pub fn build(
     let subject: String = draft
         .subject
         .chars()
-        .filter(|ch| !ch.is_control())
+        .filter(|character| !character.is_control())
         .collect();
     let subject = subject.trim().to_owned();
 
@@ -40,10 +41,10 @@ pub fn build(
         .message_id(message_id(&sender.email, &subject))
         .text_body(wrap_for_send(&draft.body));
     if !to.is_empty() {
-        builder = builder.to(address_list(to));
+        builder = builder.to(address_list(&to));
     }
     if !cc.is_empty() {
-        builder = builder.cc(address_list(cc));
+        builder = builder.cc(address_list(&cc));
     }
     if let Some(id) = &draft.in_reply_to {
         builder = builder.in_reply_to(id.clone());
@@ -55,7 +56,7 @@ pub fn build(
         let name: String = attachment
             .name
             .chars()
-            .filter(|ch| !ch.is_control())
+            .filter(|character| !character.is_control())
             .collect();
         builder = builder.attachment(attachment.mime.clone(), name, attachment.data.clone());
     }
@@ -77,14 +78,14 @@ pub(super) fn wrap_for_send(text: &str) -> String {
         .join("\n")
 }
 
-fn address(addr: &Addr) -> Address<'static> {
+fn address(address: &Addr) -> Address<'static> {
     Address::Address(EmailAddress {
-        name: addr.name.clone().map(Cow::Owned),
-        email: Cow::Owned(addr.email.clone()),
+        name: address.name.clone().map(Cow::Owned),
+        email: Cow::Owned(address.email.clone()),
     })
 }
 
-fn address_list(list: Vec<Addr>) -> Address<'static> {
+fn address_list(list: &[Addr]) -> Address<'static> {
     Address::List(list.iter().map(address).collect())
 }
 
@@ -98,12 +99,7 @@ fn message_id(sender: &str, subject: &str) -> String {
     hasher.update(std::process::id().to_le_bytes());
     hasher.update(COUNTER.fetch_add(1, Ordering::Relaxed).to_le_bytes());
     hasher.update(subject.as_bytes());
-    let token: String = hasher
-        .finalize()
-        .iter()
-        .take(12)
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let token = hex_encode(&hasher.finalize()[..12]);
     let domain = sender.rsplit('@').next().unwrap_or("localhost");
     format!("{token}@{domain}")
 }
@@ -114,29 +110,29 @@ fn wrap_line(line: &str) -> String {
     }
     let content_start = line
         .char_indices()
-        .find(|&(_, ch)| ch != ' ' && ch != '>' && ch != '\t')
+        .find(|&(_, character)| character != ' ' && character != '>' && character != '\t')
         .map_or(line.len(), |(index, _)| index);
     let (prefix, content) = line.split_at(content_start);
     if !prefix.contains('>') && (prefix.starts_with("    ") || prefix.starts_with('\t')) {
-        return line.to_owned(); // preformatted
+        return line.to_owned();
     }
     let mut out = String::new();
-    let mut cur = prefix.to_owned();
-    let mut cur_has_word = false;
+    let mut current = prefix.to_owned();
+    let mut current_has_word = false;
     for word in content.split(' ').filter(|piece| !piece.is_empty()) {
-        let extra = usize::from(cur_has_word) + word.chars().count();
-        if cur_has_word && cur.chars().count() + extra > WRAP_WIDTH {
-            out.push_str(cur.trim_end());
+        let extra = usize::from(current_has_word) + word.chars().count();
+        if current_has_word && current.chars().count() + extra > WRAP_WIDTH {
+            out.push_str(current.trim_end());
             out.push('\n');
-            cur = prefix.to_owned();
-            cur_has_word = false;
+            prefix.clone_into(&mut current);
+            current_has_word = false;
         }
-        if cur_has_word {
-            cur.push(' ');
+        if current_has_word {
+            current.push(' ');
         }
-        cur.push_str(word);
-        cur_has_word = true;
+        current.push_str(word);
+        current_has_word = true;
     }
-    out.push_str(&cur);
+    out.push_str(&current);
     out
 }
