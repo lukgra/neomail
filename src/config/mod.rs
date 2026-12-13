@@ -97,7 +97,8 @@ pub fn load() -> Result<Settings> {
         .with_context(|| format!("invalid {}", path.display()))
 }
 
-/// The file as written. Unknown keys are errors so typos don't go unnoticed.
+/// The file as written. Unknown keys are errors so typos don't go unnoticed; the legacy
+/// `account` and `default` keys are accepted and ignored.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Config {
@@ -105,8 +106,6 @@ struct Config {
     behavior: Behavior,
     theme: ThemeConfig,
     keys: KeysConfig,
-    // Accounts used to live in this file; they are moved to `accounts.toml`
-    // (see `account::store`), so just accept and ignore them.
     #[serde(rename = "account")]
     _accounts: Option<toml::Value>,
     #[serde(rename = "default")]

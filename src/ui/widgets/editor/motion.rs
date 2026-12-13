@@ -48,22 +48,22 @@ impl Editor {
         if !self.multiline {
             return;
         }
-        let vis = self.visual();
-        let (idx, cursor_x) = self.cursor_visual(&vis);
+        let visual_rows = self.visual();
+        let (index, cursor_x) = self.cursor_visual(&visual_rows);
         let want = self.want_x.unwrap_or(cursor_x);
-        let target = idx as isize + delta;
+        let target = index as isize + delta;
         if target < 0 {
             self.col = 0;
             self.row = 0;
             self.want_x = None;
-        } else if target as usize >= vis.len() {
+        } else if target as usize >= visual_rows.len() {
             self.row = self.lines.len() - 1;
             self.col = self.line_len();
             self.want_x = None;
         } else {
             let target_row = target as usize;
-            self.row = vis[target_row].0;
-            self.col = self.col_for_x(&vis, target_row, want);
+            self.row = visual_rows[target_row].0;
+            self.col = self.col_for_x(&visual_rows, target_row, want);
             self.want_x = Some(want);
         }
         self.typing = false;
@@ -71,9 +71,9 @@ impl Editor {
 
     pub(super) fn home(&mut self) {
         if self.multiline {
-            let vis = self.visual();
-            let (idx, _) = self.cursor_visual(&vis);
-            self.col = vis[idx].1;
+            let visual_rows = self.visual();
+            let (index, _) = self.cursor_visual(&visual_rows);
+            self.col = visual_rows[index].1;
         } else {
             self.col = 0;
         }
@@ -82,9 +82,9 @@ impl Editor {
 
     pub(super) fn end(&mut self) {
         if self.multiline {
-            let vis = self.visual();
-            let (idx, _) = self.cursor_visual(&vis);
-            self.col = Self::max_col(&vis, idx);
+            let visual_rows = self.visual();
+            let (index, _) = self.cursor_visual(&visual_rows);
+            self.col = Self::max_col(&visual_rows, index);
         } else {
             self.col = self.line_len();
         }

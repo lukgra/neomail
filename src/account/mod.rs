@@ -10,9 +10,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Security {
-    /// TLS from the first byte (port 993).
     Tls,
-    /// Plain connection upgraded with the STARTTLS command (port 143).
     Starttls,
 }
 
@@ -27,23 +25,17 @@ impl Security {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Account {
-    /// Unique short name, also the keychain entry name.
     pub name: String,
     pub host: String,
     pub port: u16,
     pub security: Security,
     pub username: String,
-    /// Hex SHA-256 of the server certificate, for servers with self-signed
-    /// certificates (Proton Bridge). When set, public roots are not used.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pinned_cert_sha256: Option<String>,
-    /// Name shown in the From header of sent mail.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
-    /// Sender address when the login name is not an email address.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
-    /// Outgoing mail server; without it the account is read-only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub smtp: Option<Smtp>,
 }
@@ -65,11 +57,8 @@ pub struct Smtp {
     pub host: String,
     pub port: u16,
     pub security: Security,
-    /// Login name when it differs from the IMAP one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub username: Option<String>,
-    /// Append a copy to the Sent folder after sending. Gmail and Proton file sent
-    /// mail themselves; for other servers this is needed to keep a copy.
     #[serde(default)]
     pub save_to_sent: bool,
 }
@@ -161,7 +150,9 @@ impl Preset {
 
 pub fn is_loopback(host: &str) -> bool {
     host.eq_ignore_ascii_case("localhost")
-        || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+        || host
+            .parse::<IpAddr>()
+            .is_ok_and(|address| address.is_loopback())
 }
 
 #[cfg(test)]

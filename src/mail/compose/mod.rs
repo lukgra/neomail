@@ -27,11 +27,8 @@ pub struct Draft {
     pub bcc: String,
     pub subject: String,
     pub body: String,
-    /// Comma-separated file paths typed in the Attach field.
     pub attach: String,
-    /// Attachments of a forwarded message.
     pub carried: Vec<Attachment>,
-    /// Message-ID being replied to, without angle brackets.
     pub in_reply_to: Option<String>,
     pub references: Vec<String>,
 }

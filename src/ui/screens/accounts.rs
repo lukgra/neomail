@@ -132,11 +132,11 @@ mod tests {
         let mut term = Terminal::new(TestBackend::new(width, height)).unwrap();
         term.draw(|frame| draw_form(frame, wizard, &theme, frame.area()))
             .unwrap();
-        let buf = term.backend().buffer().clone();
+        let buffer = term.backend().buffer().clone();
         (0..height)
             .map(|row| {
                 (0..width)
-                    .map(|column| buf[(column, row)].symbol())
+                    .map(|column| buffer[(column, row)].symbol())
                     .collect::<String>()
             })
             .collect::<Vec<_>>()

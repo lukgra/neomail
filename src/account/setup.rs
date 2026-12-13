@@ -77,15 +77,15 @@ pub fn build(
     let port = parse_port(&input.port, "IMAP")?;
 
     let email = input.email.trim();
-    if !username.contains('@') {
-        anyhow::ensure!(
-            email.contains('@'),
-            "enter your email address; the login name is not one"
-        );
-    } else {
+    if username.contains('@') {
         anyhow::ensure!(
             email.is_empty() || email.contains('@'),
             "that is not an email address"
+        );
+    } else {
+        anyhow::ensure!(
+            email.contains('@'),
+            "enter your email address; the login name is not one"
         );
     }
 
@@ -120,8 +120,9 @@ pub fn build(
 
 /// Fetches the server's certificate fingerprint (hex) so the user can approve it.
 pub async fn probe_certificate(account: &Account) -> Result<String> {
-    let fp = client::probe_fingerprint(&account.host, account.port, account.security).await?;
-    Ok(tls::format_fingerprint(&fp))
+    let fingerprint =
+        client::probe_fingerprint(&account.host, account.port, account.security).await?;
+    Ok(tls::format_fingerprint(&fingerprint))
 }
 
 pub async fn check_imap(account: &Account, password: &SecretString) -> Result<()> {

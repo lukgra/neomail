@@ -16,27 +16,26 @@ pub struct Rendered {
 
 pub fn render(mail: &Mail, width: usize, theme: &Theme) -> Rendered {
     let width = width.max(20);
-    let mut links: Vec<String> = Vec::new();
+    let mut urls: Vec<String> = Vec::new();
     let mut lines: Vec<Line<'static>> = Vec::new();
 
     if let Some(html) = &mail.html {
-        let tagged = html2text::from_read_rich(html.as_bytes(), width).unwrap_or_default();
-        for tagged_line in tagged {
+        let html_lines = html2text::from_read_rich(html.as_bytes(), width).unwrap_or_default();
+        for html_line in html_lines {
             let mut spans: Vec<Span<'static>> = Vec::new();
             let mut plain = String::new();
-            for tagged_string in tagged_line.tagged_strings() {
-                plain.push_str(&tagged_string.s);
+            for segment in html_line.tagged_strings() {
+                plain.push_str(&segment.s);
                 spans.push(Span::styled(
-                    tagged_string.s.clone(),
-                    style_for(&tagged_string.tag, theme),
+                    segment.s.clone(),
+                    style_for(&segment.tag, theme),
                 ));
-                // Number each distinct link on first sight and mark it: "text[1]"
-                for annotation in &tagged_string.tag {
+                for annotation in &segment.tag {
                     if let RichAnnotation::Link(url) = annotation
-                        && !links.contains(url)
+                        && !urls.contains(url)
                     {
-                        links.push(url.clone());
-                        let number = links.len();
+                        urls.push(url.clone());
+                        let number = urls.len();
                         spans.push(Span::styled(format!("[{number}]"), theme.dim()));
                     }
                 }
@@ -60,20 +59,20 @@ pub fn render(mail: &Mail, width: usize, theme: &Theme) -> Rendered {
         lines.push(Line::from("(no readable body)"));
     }
 
-    if !links.is_empty() {
+    if !urls.is_empty() {
         lines.push(Line::from(""));
         lines.push(Line::styled(
             "Links (press l to open)",
             Style::default().add_modifier(Modifier::BOLD),
         ));
-        for (index, url) in links.iter().enumerate() {
+        for (index, url) in urls.iter().enumerate() {
             lines.push(Line::styled(
                 format!("[{}] {}", index + 1, url),
                 theme.dim(),
             ));
         }
     }
-    Rendered { lines, links }
+    Rendered { lines, links: urls }
 }
 
 fn readable(red: u8, green: u8, blue: u8, light_bg: bool) -> bool {
@@ -111,8 +110,8 @@ fn style_for(tags: &[RichAnnotation], theme: &Theme) -> Style {
 
 #[cfg(test)]
 mod tests {
-    use crate::config::theme::Theme;
-    use crate::mail::Mail;
+    use crate::config::theme::{Theme, ThemeConfig};
+    use crate::mail::{Mail, ReplyInfo};
     use crate::ui::widgets::body::render;
 
     #[test]
@@ -131,14 +130,18 @@ mod tests {
             ),
             text: None,
             attachments: vec![],
-            reply: Default::default(),
+            reply: ReplyInfo::default(),
         };
-        let rendered = render(&mail, 60, &Theme::from_config(&Default::default()).unwrap());
+        let rendered = render(
+            &mail,
+            60,
+            &Theme::from_config(&ThemeConfig::default()).unwrap(),
+        );
         assert_eq!(rendered.links, vec!["https://example.com".to_string()]);
         let all: String = rendered
             .lines
             .iter()
-            .map(|line| line.to_string())
+            .map(ToString::to_string)
             .collect::<Vec<_>>()
             .join("\n");
         assert!(all.contains("a link[1]"));

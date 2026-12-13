@@ -91,26 +91,29 @@ pub fn search_criteria(query: &str) -> String {
 /// Splits on whitespace, keeping `"quoted phrases"` (and `key:"a phrase"`) together.
 fn tokens(query: &str) -> Vec<String> {
     let mut out = Vec::new();
-    let (mut cur, mut quoted) = (String::new(), false);
-    for ch in query.chars() {
-        match ch {
+    let (mut current, mut quoted) = (String::new(), false);
+    for character in query.chars() {
+        match character {
             '"' => quoted = !quoted,
-            ch if ch.is_whitespace() && !quoted => {
-                if !cur.is_empty() {
-                    out.push(std::mem::take(&mut cur));
+            character if character.is_whitespace() && !quoted => {
+                if !current.is_empty() {
+                    out.push(std::mem::take(&mut current));
                 }
             }
-            ch => cur.push(ch),
+            character => current.push(character),
         }
     }
-    if !cur.is_empty() {
-        out.push(cur);
+    if !current.is_empty() {
+        out.push(current);
     }
     out
 }
 
 fn quote(text: &str) -> String {
-    let clean: String = text.chars().filter(|ch| !ch.is_control()).collect();
+    let clean: String = text
+        .chars()
+        .filter(|character| !character.is_control())
+        .collect();
     format!("\"{}\"", clean.replace('\\', "\\\\").replace('"', "\\\""))
 }
 

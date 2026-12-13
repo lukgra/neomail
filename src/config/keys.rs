@@ -57,10 +57,8 @@ const GROUPS: &[(&str, &str)] = &[("v", "view")];
 #[derive(Debug, Default, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct KeysConfig {
-    /// Key that opens the menu. Defaults to `space`.
     #[serde(default)]
     pub leader: Option<String>,
-    /// Key sequence (keys separated by spaces) -> action name, or `none` to unbind a default.
     #[serde(default)]
     pub bindings: BTreeMap<String, String>,
 }
@@ -190,7 +188,6 @@ impl Action {
 
 pub enum Step {
     Run(Action),
-    /// A valid prefix; wait for more keys.
     Pending,
     Unbound,
 }
@@ -201,8 +198,8 @@ pub struct Keymap {
 }
 
 impl Keymap {
-    pub fn from_config(cfg: &KeysConfig) -> Result<Self> {
-        let leader = Key::parse(cfg.leader.as_deref().unwrap_or("space"))
+    pub fn from_config(config: &KeysConfig) -> Result<Self> {
+        let leader = Key::parse(config.leader.as_deref().unwrap_or("space"))
             .context("invalid [keys] leader")?;
         let mut bindings: Vec<(Vec<Key>, Action)> = Vec::new();
         let mut set = |seq: Vec<Key>, action: Option<Action>| {
@@ -214,7 +211,7 @@ impl Keymap {
         for (seq, name) in DEFAULTS {
             set(parse_sequence(seq)?, Action::from_name(name));
         }
-        for (seq, name) in &cfg.bindings {
+        for (seq, name) in &config.bindings {
             let keys = parse_sequence(seq)
                 .with_context(|| format!("invalid [keys.bindings] \"{seq}\""))?;
             let action = if name.trim().eq_ignore_ascii_case("none") {
@@ -340,10 +337,10 @@ mod tests {
 
     #[test]
     fn overrides_unbind_and_conflicts() {
-        let mut cfg = KeysConfig::default();
-        cfg.bindings.insert("n c".into(), "compose".into());
-        cfg.bindings.insert("c".into(), "none".into());
-        let keymap = Keymap::from_config(&cfg).unwrap();
+        let mut config = KeysConfig::default();
+        config.bindings.insert("n c".into(), "compose".into());
+        config.bindings.insert("c".into(), "none".into());
+        let keymap = Keymap::from_config(&config).unwrap();
         assert!(matches!(
             keymap.step(&keys("n c")),
             Step::Run(Action::Compose)

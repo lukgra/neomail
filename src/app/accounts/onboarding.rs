@@ -16,7 +16,7 @@ pub async fn onboarding(term: &mut DefaultTerminal, theme: &Theme) -> anyhow::Re
             crate::ui::screens::accounts::draw_form(frame, &mut wizard, theme, frame.area());
         })?;
         let outcome = tokio::select! {
-            msg = wizard.next_msg() => wizard.on_msg(msg),
+            message = wizard.next_msg() => wizard.on_msg(message),
             ev = input.next() => match ev {
                 Some(Ok(TermEvent::Key(key_event))) if key_event.kind == KeyEventKind::Press => wizard.key(key_event),
                 Some(Ok(TermEvent::Paste(text))) => { wizard.paste(&text); Outcome::Pending }

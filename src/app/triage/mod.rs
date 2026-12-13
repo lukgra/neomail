@@ -12,7 +12,6 @@ use crate::mail::Role;
 pub(super) struct Targets {
     folder: String,
     uids: Vec<u32>,
-    /// What to call them in messages: the subject, or "3 messages".
     label: String,
 }
 

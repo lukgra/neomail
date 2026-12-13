@@ -1,6 +1,7 @@
 //! Certificate trust: public roots, or a pinned SHA-256 fingerprint for
 //! servers with self-signed certificates such as Proton Mail Bridge.
 
+use std::fmt::Write;
 use std::sync::{Arc, Mutex};
 
 use sha2::{Digest, Sha256};
@@ -17,19 +18,15 @@ pub type Fingerprint = [u8; 32];
 pub type Capture = Arc<Mutex<Option<Fingerprint>>>;
 
 pub enum Trust {
-    /// Normal validation against the bundled public roots.
     PublicRoots,
-    /// Accept exactly the certificate with this fingerprint.
     Pinned(Fingerprint),
-    /// Accept anything and record its fingerprint. Only for showing the
-    /// fingerprint to the user so they can decide whether to pin it.
     Capture(Capture),
 }
 
 pub fn parse_fingerprint(hex: &str) -> Option<Fingerprint> {
     let hex: String = hex
         .chars()
-        .filter(|ch| *ch != ':' && !ch.is_whitespace())
+        .filter(|character| *character != ':' && !character.is_whitespace())
         .collect();
     if hex.len() != 64 || !hex.is_ascii() {
         return None;
@@ -41,11 +38,15 @@ pub fn parse_fingerprint(hex: &str) -> Option<Fingerprint> {
     Some(out)
 }
 
+pub fn hex_encode(bytes: &[u8]) -> String {
+    bytes.iter().fold(String::new(), |mut hex, byte| {
+        let _ = write!(hex, "{byte:02x}");
+        hex
+    })
+}
+
 pub fn format_fingerprint(fingerprint: &Fingerprint) -> String {
-    fingerprint
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    hex_encode(fingerprint)
 }
 
 pub fn client_config(trust: Trust) -> ClientConfig {

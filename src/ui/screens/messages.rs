@@ -1,3 +1,5 @@
+use std::fmt::Write;
+
 use ratatui::{
     Frame,
     layout::Rect,
@@ -19,7 +21,7 @@ pub fn draw(app: &mut App, frame: &mut Frame, area: Rect) {
         title = format!("{folder}: search \"{query}\"");
     }
     if !app.messages.selected.is_empty() {
-        title.push_str(&format!(" [{} selected]", app.messages.selected.len()));
+        let _ = write!(title, " [{} selected]", app.messages.selected.len());
     }
     let items: Vec<ListItem> = app
         .messages

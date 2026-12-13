@@ -7,10 +7,8 @@ use crate::mail::Header;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SortKey {
-    /// By the message's `Date` header.
     #[default]
     Date,
-    /// By message UID, i.e. the order the server stored them in.
     Arrival,
 }
 
@@ -66,25 +64,27 @@ pub struct ViewOptions {
 
 impl ViewOptions {
     /// Indices into `headers`, filtered and ordered for display.
-    pub fn apply(&self, headers: &[Header]) -> Vec<usize> {
+    pub fn apply(self, headers: &[Header]) -> Vec<usize> {
         // `headers` arrives newest first and the sort is stable, so messages
         // with equal dates keep that order.
-        let mut idx: Vec<usize> = (0..headers.len())
+        let mut order: Vec<usize> = (0..headers.len())
             .filter(|&index| !self.unread_only || !headers[index].seen)
             .filter(|&index| !self.starred_only || headers[index].flagged)
             .collect();
         match self.sort {
-            SortKey::Date => idx.sort_by_key(|&index| std::cmp::Reverse(headers[index].timestamp)),
-            SortKey::Arrival => idx.sort_by_key(|&index| std::cmp::Reverse(headers[index].uid)),
+            SortKey::Date => {
+                order.sort_by_key(|&index| std::cmp::Reverse(headers[index].timestamp));
+            }
+            SortKey::Arrival => order.sort_by_key(|&index| std::cmp::Reverse(headers[index].uid)),
         }
         if self.order == Order::Oldest {
-            idx.reverse();
+            order.reverse();
         }
-        idx
+        order
     }
 
     /// Short description for the list title, e.g. "date ↓ · unread".
-    pub fn summary(&self) -> String {
+    pub fn summary(self) -> String {
         let mut summary = format!("{} {}", self.sort.label(), self.order.arrow());
         if self.unread_only {
             summary.push_str(" · unread");

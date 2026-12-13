@@ -169,17 +169,17 @@ impl App {
         let ctrl = key_event.modifiers.contains(KeyModifiers::CONTROL);
         match key_event.code {
             KeyCode::Char('d') if ctrl => {
-                self.reader.scroll = self.reader.scroll.saturating_add(PAGE)
+                self.reader.scroll = self.reader.scroll.saturating_add(PAGE);
             }
             KeyCode::Char('u') if ctrl => {
-                self.reader.scroll = self.reader.scroll.saturating_sub(PAGE)
+                self.reader.scroll = self.reader.scroll.saturating_sub(PAGE);
             }
             KeyCode::Esc | KeyCode::Char('q') => self.close_mail(),
             code if is_down(code) => self.reader.scroll = self.reader.scroll.saturating_add(1),
             code if is_up(code) => self.reader.scroll = self.reader.scroll.saturating_sub(1),
             KeyCode::PageDown => self.reader.scroll = self.reader.scroll.saturating_add(PAGE),
             KeyCode::Char('b') | KeyCode::PageUp => {
-                self.reader.scroll = self.reader.scroll.saturating_sub(PAGE)
+                self.reader.scroll = self.reader.scroll.saturating_sub(PAGE);
             }
             KeyCode::Char('g') => self.reader.scroll = 0,
             // Clamped to the real maximum when drawn.

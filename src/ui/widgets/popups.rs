@@ -1,3 +1,5 @@
+use std::fmt::Write;
+
 use ratatui::{
     Frame,
     layout::{Constraint, Flex, Layout, Rect},
@@ -37,22 +39,21 @@ pub fn draw_which_key(app: &App, prefix: &[Key], frame: &mut Frame, area: Rect) 
         .iter()
         .map(|(key, label)| format!("{key}  {label}"))
         .collect();
-    let cell_w = cells
+    let cell_width = cells
         .iter()
         .map(|cell| cell.chars().count())
         .max()
         .unwrap_or(0)
         + 3;
-    let inner_w = usize::from(area.width.saturating_sub(2)).max(1);
-    let per_row = (inner_w / cell_w).max(1);
+    let inner_width = usize::from(area.width.saturating_sub(2)).max(1);
+    let per_row = (inner_width / cell_width).max(1);
     let lines: Vec<Line> = cells
         .chunks(per_row)
         .map(|row| {
-            Line::from(
-                row.iter()
-                    .map(|cell| format!("{cell:<cell_w$}"))
-                    .collect::<String>(),
-            )
+            Line::from(row.iter().fold(String::new(), |mut text, cell| {
+                let _ = write!(text, "{cell:<cell_width$}");
+                text
+            }))
         })
         .collect();
     let height = (lines.len() as u16 + 2).min(area.height);

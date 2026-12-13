@@ -167,6 +167,4 @@ impl Editor {
             self.remove_range(0, self.col);
         }
     }
-
-    // ---- movement ----
 }

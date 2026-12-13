@@ -87,8 +87,6 @@ impl App {
         self.rebuild_view(keep);
     }
 
-    // ---- multi-select ----
-
     /// Marks or unmarks the message under the cursor and moves down.
     pub(in crate::app) fn toggle_select(&mut self) {
         let Some(uid) = self.selected_header().map(|header| header.uid) else {
@@ -116,6 +114,4 @@ impl App {
         }
         self.status = format!("{} selected", self.messages.selected.len());
     }
-
-    // ---- search ----
 }
